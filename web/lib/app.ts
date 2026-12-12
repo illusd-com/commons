@@ -48,6 +48,7 @@ import {
   listCommunities,
   listEvents,
   listFriends,
+  listCommunityReports,
   listMembers,
   listMessages,
   listPolls,
@@ -494,6 +495,7 @@ async function dispatch(bag: Bag, method: string, parts: string[], url: URL, bod
   if (a === 'communities' && b && c === 'join' && method === 'POST') return joinCommunity(bag, b, body);
   if (a === 'communities' && b && c === 'leave' && method === 'POST') return leaveCommunity(bag, b);
   if (a === 'communities' && b && c === 'members' && method === 'GET') return listMembers(bag, b);
+  if (a === 'communities' && b && c === 'reports' && method === 'GET') return listCommunityReports(bag, b);
   if (a === 'communities' && b && c === 'rooms' && method === 'POST') return addRoom(bag, b, body);
   if (a === 'communities' && b && c === 'invites' && method === 'POST') return communityInvite(bag, b);
   if (a === 'communities' && b && c === 'polls' && method === 'POST') return createPoll(bag, b, body);

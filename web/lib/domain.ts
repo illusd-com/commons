@@ -1464,6 +1464,31 @@ export async function leaveCommunity(bag: Bag, id: string) {
   return { ok: true };
 }
 
+export async function listCommunityReports(bag: Bag, id: string) {
+  if (!(await staff(bag, id))) throw new HttpError(403, 'forbidden');
+  const rows = await q<Row>(
+    bag.db,
+    `SELECT r.message_id, r.reason, r.created_at, r.reporter_id, m.body, m.room_id, m.sender_id, m.state
+     FROM reports r
+     JOIN messages m ON m.realm = r.realm AND m.id = r.message_id
+     JOIN rooms rm ON rm.realm = m.realm AND rm.id = m.room_id
+     WHERE r.realm = ? AND r.resolved_at IS NULL AND rm.community_id = ?
+     ORDER BY r.created_at DESC LIMIT 50`,
+    [bag.actor.realm, id],
+  );
+  return {
+    reports: rows.map((r) => ({
+      messageId: s(r.message_id),
+      roomId: s(r.room_id),
+      senderId: r.sender_id ? s(r.sender_id) : null,
+      reason: r.reason ? s(r.reason) : '',
+      body: s(r.body).slice(0, 180),
+      state: s(r.state),
+      createdAt: n(r.created_at),
+    })),
+  };
+}
+
 export async function listMembers(bag: Bag, id: string) {
   await getCommunity(bag, id);
   const rows = await q<Row>(

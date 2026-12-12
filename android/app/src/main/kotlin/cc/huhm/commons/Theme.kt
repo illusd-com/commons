@@ -103,8 +103,14 @@ fun commonsAccent() = LocalAccent.current
 @Composable
 fun CommonsTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val night = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+    val choice = context.getSharedPreferences("commons", android.content.Context.MODE_PRIVATE).getString("theme", "system")
+    val systemNight = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
         android.content.res.Configuration.UI_MODE_NIGHT_YES
+    val night = when (choice) {
+        "light" -> false
+        "dark" -> true
+        else -> systemNight
+    }
     val palette = if (night) DarkPalette else LightPalette
     val sans = rememberSans()
     val accent = remember { FontFamily(Font(R.font.instrument_serif_italic, FontWeight.Normal, FontStyle.Italic)) }

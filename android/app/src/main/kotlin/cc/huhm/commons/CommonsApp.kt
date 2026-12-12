@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.decode.SvgDecoder
 import okhttp3.OkHttpClient
 
 class CommonsApp : Application(), ImageLoaderFactory {
@@ -13,6 +14,7 @@ class CommonsApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         api = Api(this)
+        scheduleChatSync(this)
     }
 
     override fun newImageLoader(): ImageLoader {
@@ -22,7 +24,7 @@ class CommonsApp : Application(), ImageLoaderFactory {
             else chain.request().newBuilder().header("Authorization", "Bearer $token").build()
             chain.proceed(req)
         }.build()
-        return ImageLoader.Builder(this).okHttpClient(client).crossfade(true).build()
+        return ImageLoader.Builder(this).okHttpClient(client).components { add(SvgDecoder.Factory()) }.crossfade(true).build()
     }
 }
 
