@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import { one, q, run } from './db';
 import { isListedAdmin, randomToken } from './auth';
 import { createMediaStore, assertUpload, makeThumb, normalizeImage, sniff, type MediaStore } from './media';
-import { containsLink, maskText, mentionsOf, messageLimits, precheckText, rateLimit, isPublicHttpUrl } from './safety';
+import { containsLink, isPublicHttpUrl, maskText, mentionsOf, messageLimits, precheckText, rateLimit, sanitizePreview } from './safety';
 import { HttpError, type Actor, type Env, type Realm } from './types';
 
 export type Bag = {
@@ -238,6 +238,7 @@ export async function housekeeping(db: Client, now: number) {
   await run(db, `DELETE FROM reports WHERE resolved_at IS NOT NULL AND resolved_at < ?`, [now - 90 * day]);
   await run(db, `DELETE FROM typing WHERE until_ms < ?`, [now]);
   await run(db, `DELETE FROM service_nonces WHERE expires_at < ?`, [now]);
+  await run(db, `DELETE FROM refresh_seen WHERE expires_at < ?`, [now]);
   await run(db, `INSERT INTO meta (k, v) VALUES ('housekeeping', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, [String(now)]);
 }
 
@@ -319,11 +320,10 @@ export async function patchMe(bag: Bag, body: Row) {
     const who = body.whoCanAdd;
     if (!['everyone', 'friends_of_friends', 'nobody'].includes(who)) throw new HttpError(400, 'invalid');
     set('who_can_add', who);
-    const open = who === 'nobody' ? 0 : 1;
-    set('find_by_id', open);
-    set('find_by_qr', open);
-    set('find_by_link', open);
   }
+  if (typeof body.findById === 'boolean') set('find_by_id', body.findById ? 1 : 0);
+  if (typeof body.findByQr === 'boolean') set('find_by_qr', body.findByQr ? 1 : 0);
+  if (typeof body.findByLink === 'boolean') set('find_by_link', body.findByLink ? 1 : 0);
   if (typeof body.county === 'string' && realm === 'splinklez') {
     const county = body.county.slice(0, 32);
     const changed = prof.county_changed_at ? n(prof.county_changed_at) : 0;
@@ -989,8 +989,8 @@ async function previewFor(bag: Bag, body: string): Promise<Record<string, string
     const res = await bag.fetchImpl(url, { redirect: 'manual', signal: AbortSignal.timeout(2500), headers: { 'user-agent': 'CommonsBot/0.1' } });
     if (!res.ok) return null;
     const html = (await res.text()).slice(0, 200000);
-    const title = html.match(/<title[^>]*>([^<]{1,180})<\/title>/i)?.[1]?.trim() || '';
-    const description = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']{1,240})/i)?.[1]?.trim() || '';
+    const title = sanitizePreview(html.match(/<title[^>]*>([^<]{1,180})<\/title>/i)?.[1] || '');
+    const description = sanitizePreview(html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']{1,240})/i)?.[1] || '');
     await run(
       bag.db,
       `INSERT INTO link_previews (url, title, description, image, fetched_at) VALUES (?, ?, ?, '', ?)
@@ -1051,7 +1051,8 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
     ? (await one<{ keyword_filter: string | null }>(bag.db, `SELECT keyword_filter FROM communities WHERE realm = ? AND id = ?`, [bag.actor.realm, s(room.community_id)]))?.keyword_filter
     : null;
   if (hitKeyword(filter, text) || hitKeyword(communityFilter ? s(communityFilter) : null, text)) throw new HttpError(400, 'keyword');
-  await precheckText(text, bag.fetchImpl);
+  const verdict = await precheckText(text, bag.fetchImpl, bag.env.COMMONS_MODERATION_URL);
+  if (verdict === 'deny') throw new HttpError(400, 'keyword');
   text = maskText(text);
   const handles = mentionsOf(text);
   const mentionIds: string[] = [];
@@ -1072,6 +1073,7 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
     const parent = await one<Row>(bag.db, `SELECT id, thread_root FROM messages WHERE realm = ? AND room_id = ? AND id = ?`, [bag.actor.realm, roomId, replyTo]);
     if (parent) threadRoot = parent.thread_root ? s(parent.thread_root) : s(parent.id);
   }
+  const held = verdict === 'hold';
   const tx = await bag.db.transaction('write');
   let seq = 0;
   let rev = 0;
@@ -1086,7 +1088,7 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
     rev = n(revRs.rows[0]?.rev);
     await tx.execute({
       sql: `INSERT INTO messages (realm, id, room_id, sender_id, kind, body, state, reply_to, thread_root, pinned, mentions, meta, seq, rev, client_msg_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         bag.actor.realm,
         messageId,
@@ -1094,6 +1096,7 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
         bag.actor.identityId,
         kind,
         text,
+        held ? 'hidden' : 'ok',
         replyTo,
         threadRoot,
         kind === 'announce' ? 1 : 0,
@@ -1127,10 +1130,17 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
     }
     throw err;
   }
+  if (held) {
+    await run(
+      bag.db,
+      `INSERT OR IGNORE INTO reports (realm, message_id, reporter_id, reason, created_at) VALUES (?, ?, ?, 'moderation-hold', ?)`,
+      [bag.actor.realm, messageId, bag.actor.identityId, bag.now],
+    );
+  }
   if (room.community_id) {
     await run(bag.db, `UPDATE communities SET last_message_at = ? WHERE realm = ? AND id = ?`, [bag.now, bag.actor.realm, s(room.community_id)]);
   }
-  await feed(bag.db, bag.actor.realm, rev, `room:${roomId}`, 'message.new', { id: messageId, roomId, seq, rev }, bag.now);
+  await feed(bag.db, bag.actor.realm, rev, `room:${roomId}`, held ? 'message.changed' : 'message.new', { id: messageId, roomId, seq, rev }, bag.now);
   const members = await q<{ identity_id: string; notify: number }>(
     bag.db,
     s(room.type) === 'community'
@@ -1139,7 +1149,7 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
     [bag.actor.realm, s(room.type) === 'community' ? s(room.community_id) : roomId],
   );
   const preview = text.slice(0, 80) || kind;
-  for (const member of members) {
+  if (!held) for (const member of members) {
     const mid = s(member.identity_id);
     if (mid === bag.actor.identityId) continue;
     const mentioned = mentionIds.includes(mid);
@@ -1183,6 +1193,7 @@ export async function actOnMessage(bag: Bag, id: string, body: Row) {
       bag.now,
     ]);
   } else if (action === 'report') {
+    await rateLimit(bag.db, bag.actor.realm, `report:${bag.actor.identityId}`, 20, 3600000, bag.now);
     await run(
       bag.db,
       `INSERT OR IGNORE INTO reports (realm, message_id, reporter_id, reason, created_at) VALUES (?, ?, ?, ?, ?)`,
@@ -1213,9 +1224,12 @@ export async function actOnMessage(bag: Bag, id: string, body: Row) {
     if (!text.trim() || text.length > max) throw new HttpError(400, 'invalid');
     const prof = await requireProfile(bag);
     if (s(prof.age_group) === 'minor' && containsLink(text)) throw new HttpError(400, 'minorLinks');
+    const editVerdict = await precheckText(text, bag.fetchImpl, bag.env.COMMONS_MODERATION_URL);
+    if (editVerdict === 'deny') throw new HttpError(400, 'keyword');
     text = maskText(text);
-    await run(bag.db, `UPDATE messages SET body = ?, edited_at = ?, changed_at = ?, rev = ? WHERE realm = ? AND id = ?`, [
+    await run(bag.db, `UPDATE messages SET body = ?, state = ?, edited_at = ?, changed_at = ?, rev = ? WHERE realm = ? AND id = ?`, [
       text,
+      editVerdict === 'hold' ? 'hidden' : 'ok',
       bag.now,
       bag.now,
       rev,
@@ -1825,6 +1839,7 @@ export async function stickers() {
 }
 
 export async function createUpload(bag: Bag, body: Row) {
+  await rateLimit(bag.db, bag.actor.realm, `upload:${bag.actor.identityId}`, 30, 3600000, bag.now);
   const kind = typeof body.kind === 'string' ? body.kind : 'image';
   const mime = typeof body.mime === 'string' ? body.mime : '';
   const size = n(body.size);

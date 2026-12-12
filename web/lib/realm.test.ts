@@ -38,8 +38,8 @@ async function addUser(db: Awaited<ReturnType<typeof setup>>['db'], sub: string,
     sql: `INSERT INTO profiles (realm, identity_id, handle, display_name, locale, age_group, rules_accepted_at, created_at) VALUES ('commons', ?, ?, ?, 'en', ?, ?, ?)`,
     args: [id, handle, handle, extra.age ?? 'adult', NOW, NOW],
   });
-  const token = await issueSession(db, id, 'test', 'test', NOW);
-  return { id, token };
+  const issued = await issueSession(db, id, 'test', 'test', NOW);
+  return { id, token: issued.accessToken, refresh: issued.refreshToken };
 }
 
 function auth(token: string, method: string, path: string, body?: unknown) {
@@ -80,7 +80,7 @@ test('realm isolation, assertion, minors, and polls', async () => {
   assert.equal(againBody.id, firstBody.id);
 
   async function assertion(sub: string, jti: string) {
-    const nowSec = Math.floor(Date.now() / 1000);
+    const nowSec = Math.floor(NOW / 1000);
     return new SignJWT({
       realm: 'splinklez',
       sid: 'spz-1',

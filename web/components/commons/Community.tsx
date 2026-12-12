@@ -95,6 +95,7 @@ export function Community({ id }: { id: string }) {
             <div className="card" key={ev.id}>
               <strong>{ev.title}</strong>
               <p className="faint">{new Date(ev.startsAt).toLocaleString()} · {ev.place}</p>
+              {ev.startsAt - Date.now() > 0 && ev.startsAt - Date.now() < 86400000 ? <p>{t('communities.reminder')}</p> : null}
               <p>{ev.body}</p>
               <div className="row">
                 {(['going', 'maybe', 'no'] as const).map((status) => (
@@ -117,8 +118,12 @@ export function Community({ id }: { id: string }) {
           {members.map((m) => (
             <div className="item" key={m.identityId}>
               <span style={{ flex: 1 }}>{m.nickname || m.displayName} <span className="faint">{t(`communities.${m.role}`)}</span></span>
-              {(data.membership?.role === 'owner' || data.membership?.role === 'admin') && m.role === 'member' ? (
-                <button className="btn" onClick={() => api('/api/v1/moderation', { method: 'POST', body: JSON.stringify({ action: 'mute', identityId: m.identityId, communityId: id, scope: id }) })}>{t('communities.muteUser')}</button>
+              {(data.membership?.role === 'owner' || data.membership?.role === 'admin' || data.membership?.role === 'mod') && m.role === 'member' ? (
+                <>
+                  <button className="btn" onClick={() => api('/api/v1/moderation', { method: 'POST', body: JSON.stringify({ action: 'mute', identityId: m.identityId, communityId: id, scope: id }) })}>{t('communities.muteUser')}</button>
+                  <button className="btn" onClick={() => api('/api/v1/moderation', { method: 'POST', body: JSON.stringify({ action: 'kick', identityId: m.identityId, communityId: id, scope: id }) })}>{t('communities.kick')}</button>
+                  <button className="btn" onClick={() => api('/api/v1/moderation', { method: 'POST', body: JSON.stringify({ action: 'ban', identityId: m.identityId, communityId: id, scope: id }) })}>{t('communities.ban')}</button>
+                </>
               ) : null}
             </div>
           ))}

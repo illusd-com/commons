@@ -24,6 +24,13 @@ export async function ensureSchema(db: Client): Promise<void> {
   for (const sql of SCHEMA) {
     await db.execute(sql);
   }
+  for (const col of ['refresh_hash TEXT', 'family_id TEXT', 'access_expires_at INTEGER', 'step_up_at INTEGER']) {
+    try {
+      await db.execute(`ALTER TABLE sessions ADD COLUMN ${col}`);
+    } catch {
+      /* column already present */
+    }
+  }
   await db.execute(`INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('commons', 0)`);
   await db.execute(`INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('splinklez', 0)`);
   await seedStickers(db);

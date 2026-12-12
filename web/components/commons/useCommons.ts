@@ -26,6 +26,9 @@ export type Me = {
     notifPreview: boolean;
     quietStart: string | null;
     quietEnd: string | null;
+    findById: boolean;
+    findByQr: boolean;
+    findByLink: boolean;
   } | null;
 };
 

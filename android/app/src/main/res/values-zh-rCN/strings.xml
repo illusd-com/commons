@@ -132,6 +132,7 @@
   <string name="communities_announcements">公告</string>
   <string name="communities_polls">投票</string>
   <string name="communities_events">活动</string>
+  <string name="communities_reminder">一天内开始</string>
   <string name="communities_invite">邀请链接</string>
   <string name="communities_nickname">在这个社群的昵称</string>
   <string name="communities_slowMode">慢速模式（秒）</string>
@@ -175,6 +176,10 @@
   <string name="settings_system">跟随系统</string>
   <string name="settings_privacy">隐私</string>
   <string name="settings_whoCanAdd">谁可以加我</string>
+  <string name="settings_findById">可以用 ID 找到我</string>
+  <string name="settings_findByQr">可以用 QR 找到我</string>
+  <string name="settings_findByLink">可以用链接找到我</string>
+  <string name="settings_secure">敏感画面不进入最近任务预览</string>
   <string name="settings_everyone">所有人</string>
   <string name="settings_friendsOfFriends">朋友的朋友</string>
   <string name="settings_nobody">没有人</string>

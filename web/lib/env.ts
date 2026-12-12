@@ -15,6 +15,7 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env): Env {
     VAPID_PUBLIC_KEY: source.VAPID_PUBLIC_KEY,
     VAPID_PRIVATE_KEY: source.VAPID_PRIVATE_KEY,
     VAPID_SUBJECT: source.VAPID_SUBJECT,
+    COMMONS_MODERATION_URL: source.COMMONS_MODERATION_URL,
     FCM_SERVER_KEY: source.FCM_SERVER_KEY,
     APP_ORIGIN: source.APP_ORIGIN,
   };

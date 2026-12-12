@@ -25,7 +25,7 @@ const FEATURES: { icon: string; title: string; body: string }[] = [
 
 const TONES = ['#8C7B6A', '#6F7F86', '#7E8770', '#8A7686', '#9A8068', '#6C7A8C'];
 const BARS = [10, 18, 30, 22, 36, 26, 14, 32, 20, 28, 12, 22, 16, 8];
-const APK = 'https://github.com/illusd-com/commons/releases/latest/download/commons-v0.2.0.apk';
+const APK = 'https://github.com/illusd-com/commons/releases/latest/download/commons-v0.3.0.apk';
 const SIGN = '/api/v1/auth/google?next=/chats';
 
 function Glyph({ d, size = 22 }: { d: string; size?: number }) {
@@ -36,7 +36,7 @@ function Glyph({ d, size = 22 }: { d: string; size?: number }) {
   );
 }
 
-function qrSvg() {
+function qrCells() {
   const N = 25;
   let seed = 7;
   const rnd = () => {
@@ -44,7 +44,7 @@ function qrSvg() {
     return seed / 0x7fffffff;
   };
   const inF = (x: number, y: number, ox: number, oy: number) => x >= ox && x < ox + 7 && y >= oy && y < oy + 7;
-  let body = '';
+  const cells: { x: number; y: number }[] = [];
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
       let on = false;
@@ -59,10 +59,10 @@ function qrSvg() {
         const quiet = (x === 7 && y < 8) || (y === 7 && x < 8) || (x === 17 && y < 8) || (y === 7 && x > 16) || (x === 7 && y > 16) || (y === 17 && x < 8);
         on = quiet ? false : rnd() > 0.52;
       }
-      if (on) body += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+      if (on) cells.push({ x, y });
     }
   }
-  return body;
+  return cells;
 }
 
 export function Landing({
@@ -74,7 +74,7 @@ export function Landing({
   locale: Locale;
   change: (next: Locale) => void;
 }) {
-  const qr = useMemo(qrSvg, []);
+  const qr = useMemo(qrCells, []);
   const chats = [1, 2, 3, 4, 5, 6].map((n) => {
     const unread = t(`land.c${n}u`);
     return {
@@ -168,7 +168,9 @@ export function Landing({
               <span className="voice-time">0:12</span>
             </div>
             <div className="float glass qr">
-              <svg viewBox="0 0 25 25" shapeRendering="crispEdges" fill="currentColor" dangerouslySetInnerHTML={{ __html: qr }} />
+              <svg viewBox="0 0 25 25" shapeRendering="crispEdges" fill="currentColor" aria-hidden>
+                {qr.map((cell) => <rect key={`${cell.x}-${cell.y}`} x={cell.x} y={cell.y} width="1" height="1" />)}
+              </svg>
               <div>
                 <div className="qr-label">{t('land.qr')}</div>
                 <div className="qr-sub">{t('land.qrSub')}</div>

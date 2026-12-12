@@ -332,11 +332,20 @@ export const SCHEMA: string[] = [
     id TEXT PRIMARY KEY,
     identity_id TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
+    refresh_hash TEXT UNIQUE,
+    family_id TEXT,
     platform TEXT,
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
+    access_expires_at INTEGER,
+    step_up_at INTEGER,
     revoked_at INTEGER,
     user_agent TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS refresh_seen (
+    token_hash TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS service_nonces (
     nonce TEXT PRIMARY KEY,

@@ -132,6 +132,7 @@
   <string name="communities_announcements">お知らせ</string>
   <string name="communities_polls">投票</string>
   <string name="communities_events">イベント</string>
+  <string name="communities_reminder">24時間以内に開始</string>
   <string name="communities_invite">招待リンク</string>
   <string name="communities_nickname">このコミュニティでのニックネーム</string>
   <string name="communities_slowMode">低速モード（秒）</string>
@@ -175,6 +176,10 @@
   <string name="settings_system">システム</string>
   <string name="settings_privacy">プライバシー</string>
   <string name="settings_whoCanAdd">追加できる人</string>
+  <string name="settings_findById">IDで見つけられる</string>
+  <string name="settings_findByQr">QRで見つけられる</string>
+  <string name="settings_findByLink">リンクで見つけられる</string>
+  <string name="settings_secure">機密画面を履歴に出さない</string>
   <string name="settings_everyone">全員</string>
   <string name="settings_friendsOfFriends">友だちの友だち</string>
   <string name="settings_nobody">誰も追加できない</string>

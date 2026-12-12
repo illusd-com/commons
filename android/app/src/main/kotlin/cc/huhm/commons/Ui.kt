@@ -1,8 +1,22 @@
 package cc.huhm.commons
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaRecorder
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.core.content.ContextCompat
+import java.io.ByteArrayOutputStream
+import java.io.File
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,6 +38,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -85,6 +101,8 @@ fun CommonsNav(link: String?) {
         composable("legal/{doc}") { entry -> Legal(nav, entry.arguments?.getString("doc").orEmpty()) }
         composable("add/{token}") { entry -> Add(nav, entry.arguments?.getString("token").orEmpty()) }
         composable("new") { NewCommunity(nav) }
+        composable("scan") { QrScan(nav) }
+        composable("myqr") { MyQr(nav) }
     }
 }
 
@@ -164,7 +182,7 @@ private fun Sign(nav: NavHostController) {
                     val res = withContext(Dispatchers.IO) {
                         context.commonsApp.api.post("/api/v1/auth/google", JSONObject().put("idToken", idToken))
                     }
-                    context.commonsApp.api.token = res.getString("token")
+                    context.commonsApp.api.saveLogin(res)
                     nav.navigate("boot") { popUpTo("sign") { inclusive = true } }
                 }
             }) { Text(t("intro.signIn")) }
@@ -228,6 +246,7 @@ private fun Home(nav: NavHostController) {
     var discover by remember { mutableStateOf(listOf<JSONObject>()) }
     var people by remember { mutableStateOf(listOf<JSONObject>()) }
     var me by remember { mutableStateOf<JSONObject?>(null) }
+    var handle by remember { mutableStateOf("") }
     val labels = listOf("tabs.chats", "tabs.friends", "tabs.communities", "tabs.discover", "tabs.me").map { context.tr(it) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -242,6 +261,10 @@ private fun Home(nav: NavHostController) {
             people = disc.arr("people")
             me = api.get("/api/v1/me")
         }
+        while (true) {
+            kotlinx.coroutines.delay(20_000)
+            chats = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/chats").arr("chats") }.getOrDefault(chats) }
+        }
     }
     Box(Modifier.fillMaxSize().background(commonsPaper())) {
         HorizontalPager(pager, Modifier.fillMaxSize().padding(bottom = 96.dp)) { page ->
@@ -251,12 +274,25 @@ private fun Home(nav: NavHostController) {
                 }
                 1 -> Column(Modifier.fillMaxSize().padding(16.dp)) {
                     Text(context.tr("tabs.friends"), fontFamily = commonsSans(), fontSize = 28.sp)
+                    BasicTextField(handle, { handle = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
+                    InkButton(onClick = {
+                        scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests", JSONObject().put("toHandle", handle)) } }
+                    }) { Text(context.tr("friends.add")) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(context.tr("friends.scan"), modifier = Modifier.clickable { nav.navigate("scan") }.padding(vertical = 8.dp), color = commonsInk())
+                        Text(context.tr("friends.myQr"), modifier = Modifier.clickable { nav.navigate("myqr") }.padding(vertical = 8.dp), color = commonsInk())
+                    }
                     requests.forEach { req ->
-                        Row {
-                            Text(req.optString("fromName"), modifier = Modifier.weight(1f))
-                            if (req.optBoolean("incoming")) InkButton(onClick = {
-                                scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests/${req.getString("id")}/accept") } }
-                            }) { Text(context.tr("friends.accept")) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (req.optBoolean("incoming")) req.optString("fromName") else req.optString("toName"), modifier = Modifier.weight(1f))
+                            if (req.optBoolean("incoming")) {
+                                InkButton(onClick = {
+                                    scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests/${req.getString("id")}/accept") } }
+                                }) { Text(context.tr("friends.accept")) }
+                                InkButton(onClick = {
+                                    scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests/${req.getString("id")}/decline") } }
+                                }) { Text(context.tr("friends.decline")) }
+                            }
                         }
                     }
                     people.forEach { person ->
@@ -265,6 +301,9 @@ private fun Home(nav: NavHostController) {
                         }.padding(vertical = 8.dp))
                     }
                     friends.filter { !it.optBoolean("hidden") }.forEach { friend ->
+                        Text(context.tr("friends.block"), modifier = Modifier.clickable {
+                            scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/blocks", JSONObject().put("identityId", friend.getString("identityId")).put("block", true)) } }
+                        }.padding(vertical = 4.dp), color = commonsInk())
                         Text((friend.optString("nickname").ifBlank { friend.optString("displayName") }), modifier = Modifier.clickable {
                             scope.launch {
                                 val room = withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/chats/dm", JSONObject().put("identityId", friend.getString("identityId"))) }
@@ -369,6 +408,7 @@ private fun Glyph(icon: Int, label: String, tint: Color = commonsInk(), bg: Colo
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Chat(nav: NavHostController, id: String) {
     val context = LocalContext.current
@@ -380,18 +420,60 @@ private fun Chat(nav: NavHostController, id: String) {
     var attach by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var communityId by remember { mutableStateOf("") }
+    var stickers by remember { mutableStateOf(listOf<JSONObject>()) }
+    var stickersOpen by remember { mutableStateOf(false) }
+    var replyTo by remember { mutableStateOf<String?>(null) }
+    var menuMsg by remember { mutableStateOf<JSONObject?>(null) }
+    var roomMenu by remember { mutableStateOf(false) }
+    var ask by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf("") }
+    var hits by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     val scope = rememberCoroutineScope()
     val ready = text.isNotBlank()
     val swap = animateFloatAsState(if (ready) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 420f), label = "send")
+    suspend fun reload() {
+        messages = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/rooms/$id/messages").arr("messages") }
+    }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext
+                val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@withContext
+                val max = maxOf(bmp.width, bmp.height).toFloat()
+                val scaled = if (max > 1280f) Bitmap.createScaledBitmap(bmp, (bmp.width * 1280f / max).toInt(), (bmp.height * 1280f / max).toInt(), true) else bmp
+                val bytes = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+                sendBytes(context, id, "image", "image/jpeg", bytes)
+            }
+            reload()
+            attach = false
+        }
+    }
+    val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) recorder = startVoice(context)
+    }
     LaunchedEffect(id) {
         val api = context.commonsApp.api
         meId = withContext(Dispatchers.IO) { api.get("/api/v1/me").optJSONObject("identity")?.optString("id").orEmpty() }
         val chat = withContext(Dispatchers.IO) { api.get("/api/v1/chats").arr("chats").find { it.optString("id") == id } }
         title = chat?.optString("title").orEmpty()
         status = chat?.optJSONObject("peer")?.optString("statusMessage").orEmpty()
+        communityId = chat?.optString("communityId").orEmpty()
         messages = withContext(Dispatchers.IO) { api.get("/api/v1/rooms/$id/messages").arr("messages") }
     }
-    val shown = if (query.isBlank()) messages else messages.filter { it.optString("body").contains(query, ignoreCase = true) }
+    LaunchedEffect(query) {
+        if (query.trim().length < 2) {
+            hits = null
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(250)
+        hits = withContext(Dispatchers.IO) {
+            runCatching { context.commonsApp.api.get("/api/v1/rooms/$id/search?q=${java.net.URLEncoder.encode(query.trim(), "UTF-8")}").arr("messages") }.getOrNull()
+        }
+    }
+    val shown = hits ?: if (query.isBlank()) messages else messages.filter { it.optString("body").contains(query, ignoreCase = true) }
     Column(Modifier.fillMaxSize().background(commonsPaper())) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -419,7 +501,7 @@ private fun Chat(nav: NavHostController, id: String) {
                 Glyph(R.drawable.ic_plus, context.tr("common.close")) { searching = false; query = "" }
             } else {
                 Glyph(R.drawable.ic_search, context.tr("chat.search")) { searching = true }
-                Glyph(R.drawable.ic_more, context.tr("common.more")) { }
+                Glyph(R.drawable.ic_more, context.tr("common.more")) { roomMenu = true }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(commonsInk().copy(alpha = 0.08f)))
@@ -431,7 +513,13 @@ private fun Chat(nav: NavHostController, id: String) {
                 val next = shown.getOrNull(index + 1)
                 val start = prev == null || prev.optString("senderId") != msg.optString("senderId")
                 val end = next == null || next.optString("senderId") != msg.optString("senderId")
-                val body = if (msg.optString("state") == "recalled") context.tr("chats.recalled") else msg.optString("body")
+                val body = when {
+                    msg.optString("state") == "recalled" -> context.tr("chats.recalled")
+                    msg.optString("kind") == "image" -> context.tr("chats.photo")
+                    msg.optString("kind") == "voice" -> context.tr("chats.voice")
+                    msg.optString("kind") == "sticker" -> context.tr("chats.sticker")
+                    else -> msg.optString("body")
+                }
                 val shape = if (mine) {
                     RoundedCornerShape(topStart = 20.dp, topEnd = if (start) 20.dp else 8.dp, bottomEnd = if (end) 6.dp else 8.dp, bottomStart = 20.dp)
                 } else {
@@ -443,7 +531,10 @@ private fun Chat(nav: NavHostController, id: String) {
                     }
                     Text(
                         body,
-                        modifier = Modifier.fillMaxWidth(0.78f).background(if (mine) commonsInk() else commonsSurface(), shape).padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(0.78f).background(if (mine) commonsInk() else commonsSurface(), shape).combinedClickable(
+                            onClick = {},
+                            onLongClick = { menuMsg = msg },
+                        ).padding(horizontal = 14.dp, vertical = 10.dp),
                         fontFamily = commonsSans(),
                         color = if (mine) LocalPalette.current.onInk else commonsInk(),
                         fontSize = 15.sp,
@@ -459,14 +550,47 @@ private fun Chat(nav: NavHostController, id: String) {
                 }
             }
         }
+        if (stickersOpen) {
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                stickers.take(8).forEach { sticker ->
+                    Text(sticker.optString("id").take(2), modifier = Modifier.clickable {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                context.commonsApp.api.post(
+                                    "/api/v1/rooms/$id/messages",
+                                    JSONObject().put("kind", "sticker").put("stickerId", sticker.getString("id")).put("body", "").put("clientMsgId", java.util.UUID.randomUUID().toString()),
+                                )
+                            }
+                            stickersOpen = false
+                            attach = false
+                            reload()
+                        }
+                    }.padding(8.dp), fontFamily = commonsSans())
+                }
+            }
+        }
         if (attach) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    R.drawable.ic_image to context.tr("chats.photo"),
-                    R.drawable.ic_sticker to context.tr("chats.sticker"),
-                    R.drawable.ic_poll to context.tr("communities.polls"),
-                    R.drawable.ic_event to context.tr("communities.events"),
-                ).forEach { (icon, label) -> Glyph(icon, label, onClick = { attach = false }) }
+                Glyph(R.drawable.ic_image, context.tr("chats.photo")) { photo.launch("image/*") }
+                Glyph(R.drawable.ic_sticker, context.tr("chats.sticker")) {
+                    scope.launch {
+                        stickers = withContext(Dispatchers.IO) {
+                            context.commonsApp.api.get("/api/v1/stickers").optJSONArray("packs")?.let { packs ->
+                                buildList {
+                                    for (i in 0 until packs.length()) {
+                                        val items = packs.getJSONObject(i).optJSONArray("stickers") ?: continue
+                                        for (j in 0 until items.length()) add(items.getJSONObject(j))
+                                    }
+                                }
+                            } ?: emptyList()
+                        }
+                        stickersOpen = true
+                    }
+                }
+                if (communityId.isNotBlank()) {
+                    Glyph(R.drawable.ic_poll, context.tr("communities.polls")) { ask = "poll"; draft = "" }
+                    Glyph(R.drawable.ic_event, context.tr("communities.events")) { ask = "event"; draft = "" }
+                }
             }
         }
         Row(
@@ -484,14 +608,33 @@ private fun Chat(nav: NavHostController, id: String) {
             )
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(if (ready) commonsInk() else Color.Transparent).clickable(MutableInteractionSource(), null) {
-                    if (!ready) return@clickable
+                    if (!ready) {
+                        if (recorder != null) {
+                            val rec = recorder
+                            recorder = null
+                            scope.launch {
+                                val bytes = withContext(Dispatchers.IO) { stopVoice(context, rec) }
+                                if (bytes != null) withContext(Dispatchers.IO) { sendBytes(context, id, "voice", "audio/mp4", bytes) }
+                                reload()
+                            }
+                        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            recorder = startVoice(context)
+                        } else {
+                            mic.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                        return@clickable
+                    }
                     val body = text
+                    val reply = replyTo
                     text = ""
+                    replyTo = null
                     scope.launch {
                         withContext(Dispatchers.IO) {
-                            context.commonsApp.api.post("/api/v1/rooms/$id/messages", JSONObject().put("kind", "text").put("body", body).put("clientMsgId", java.util.UUID.randomUUID().toString()))
+                            val payload = JSONObject().put("kind", "text").put("body", body).put("clientMsgId", java.util.UUID.randomUUID().toString())
+                            if (reply != null) payload.put("replyTo", reply)
+                            context.commonsApp.api.post("/api/v1/rooms/$id/messages", payload)
                         }
-                        messages = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/rooms/$id/messages").arr("messages") }
+                        reload()
                     }
                 },
                 contentAlignment = Alignment.Center,
@@ -508,7 +651,108 @@ private fun Chat(nav: NavHostController, id: String) {
                 )
             }
         }
+        menuMsg?.let { msg ->
+            AlertDialog(
+                onDismissRequest = { menuMsg = null },
+                confirmButton = { TextButton(onClick = { menuMsg = null }) { Text(context.tr("common.close")) } },
+                text = {
+                    Column {
+                        Text(context.tr("chat.reply"), modifier = Modifier.clickable { replyTo = msg.optString("id"); menuMsg = null }.padding(8.dp))
+                        Text(context.tr("chat.unsend"), modifier = Modifier.clickable {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/messages/${msg.getString("id")}", JSONObject().put("action", "recall")) }
+                                reload()
+                                menuMsg = null
+                            }
+                        }.padding(8.dp))
+                        Text(context.tr("chat.pin"), modifier = Modifier.clickable {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/messages/${msg.getString("id")}", JSONObject().put("action", "pin")) }
+                                menuMsg = null
+                            }
+                        }.padding(8.dp))
+                        Text(context.tr("chat.react"), modifier = Modifier.clickable {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { context.commonsApp.api.put("/api/v1/messages/${msg.getString("id")}/reactions/${java.net.URLEncoder.encode("👍", "UTF-8")}", JSONObject()) }
+                                reload()
+                                menuMsg = null
+                            }
+                        }.padding(8.dp))
+                        Text(context.tr("chat.forward"), modifier = Modifier.clickable { ask = "forward:${msg.getString("id")}"; draft = ""; menuMsg = null }.padding(8.dp))
+                    }
+                },
+            )
+        }
+        if (roomMenu) {
+            AlertDialog(
+                onDismissRequest = { roomMenu = false },
+                confirmButton = { TextButton(onClick = { roomMenu = false }) { Text(context.tr("common.close")) } },
+                text = {
+                    Column {
+                        Text(context.tr("chats.pin"), modifier = Modifier.clickable {
+                            scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/rooms/$id/prefs", JSONObject().put("pinned", true)) }; roomMenu = false }
+                        }.padding(8.dp))
+                        Text(context.tr("chats.mute"), modifier = Modifier.clickable {
+                            scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/rooms/$id/prefs", JSONObject().put("notify", false)) }; roomMenu = false }
+                        }.padding(8.dp))
+                    }
+                },
+            )
+        }
+        if (ask.isNotBlank()) {
+            AlertDialog(
+                onDismissRequest = { ask = "" },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val kind = ask
+                        val value = draft
+                        ask = ""
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                when {
+                                    kind == "poll" -> context.commonsApp.api.post("/api/v1/communities/$communityId/polls", JSONObject().put("question", value).put("options", org.json.JSONArray().put("Yes").put("No")).put("roomId", id))
+                                    kind == "event" -> context.commonsApp.api.post("/api/v1/communities/$communityId/events", JSONObject().put("title", value).put("place", "").put("body", value).put("startsAt", System.currentTimeMillis() + 86_400_000))
+                                    kind.startsWith("forward:") -> context.commonsApp.api.post("/api/v1/messages/${kind.removePrefix("forward:")}", JSONObject().put("action", "forward").put("roomId", value))
+                                }
+                            }
+                            attach = false
+                        }
+                    }) { Text(context.tr("common.save")) }
+                },
+                text = { BasicTextField(draft, { draft = it }, textStyle = TextStyle(fontFamily = commonsSans(), color = commonsInk(), fontSize = 16.sp)) },
+            )
+        }
     }
+}
+
+private fun startVoice(context: android.content.Context): MediaRecorder? = runCatching {
+    val file = File(context.cacheDir, "voice.m4a")
+    MediaRecorder().apply {
+        setAudioSource(MediaRecorder.AudioSource.MIC)
+        setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+        setOutputFile(file.absolutePath)
+        prepare()
+        start()
+    }
+}.getOrNull()
+
+private fun stopVoice(context: android.content.Context, rec: MediaRecorder?): ByteArray? {
+    runCatching { rec?.stop() }
+    runCatching { rec?.release() }
+    val file = File(context.cacheDir, "voice.m4a")
+    return if (file.exists() && file.length() > 0) file.readBytes() else null
+}
+
+private fun sendBytes(context: android.content.Context, roomId: String, kind: String, mime: String, bytes: ByteArray) {
+    val api = context.commonsApp.api
+    val created = api.post("/api/v1/media/uploads", JSONObject().put("kind", kind).put("mime", mime).put("size", bytes.size))
+    api.upload(created.getString("uploadUrl"), bytes, mime)
+    api.post("/api/v1/media/${created.getString("mediaId")}/complete", JSONObject())
+    api.post(
+        "/api/v1/rooms/$roomId/messages",
+        JSONObject().put("kind", kind).put("mediaIds", org.json.JSONArray().put(created.getString("mediaId"))).put("body", "").put("clientMsgId", java.util.UUID.randomUUID().toString()),
+    )
 }
 
 @Composable
@@ -549,6 +793,9 @@ private fun Community(nav: NavHostController, id: String) {
         Text(context.tr("communities.events"), fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
         events.forEach { event ->
             Text(event.optString("title") + " · " + DateFormat.getDateTimeInstance().format(Date(event.optLong("startsAt"))), fontFamily = commonsSans())
+            if (event.optLong("startsAt") - System.currentTimeMillis() in 1 until 86_400_000) {
+                Text(context.tr("communities.reminder"), fontFamily = commonsSans())
+            }
             Row {
                 listOf("going" to "communities.rsvpGoing", "maybe" to "communities.rsvpMaybe", "no" to "communities.rsvpNo").forEach { (status, key) ->
                     Text(context.tr(key), modifier = Modifier.clickable {
@@ -591,20 +838,90 @@ private fun NewCommunity(nav: NavHostController) {
 @Composable
 private fun Settings(nav: NavHostController) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val scope = rememberCoroutineScope()
+    var profile by remember { mutableStateOf<JSONObject?>(null) }
+    var sessions by remember { mutableStateOf(listOf<JSONObject>()) }
+    var blocked by remember { mutableStateOf(listOf<JSONObject>()) }
+    var secure by remember { mutableStateOf(context.commonsApp.api.flagSecure) }
+    var exported by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            profile = context.commonsApp.api.get("/api/v1/me").optJSONObject("profile")
+            sessions = runCatching { context.commonsApp.api.get("/api/v1/me/sessions").arr("sessions") }.getOrDefault(emptyList())
+            blocked = runCatching { context.commonsApp.api.get("/api/v1/blocks").arr("blocked") }.getOrDefault(emptyList())
+        }
+    }
+    fun patch(body: JSONObject) {
+        scope.launch {
+            profile = withContext(Dispatchers.IO) {
+                context.commonsApp.api.patch("/api/v1/me", body)
+                context.commonsApp.api.get("/api/v1/me").optJSONObject("profile")
+            }
+        }
+    }
+    Column(
+        Modifier.fillMaxSize().background(commonsPaper()).verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
         Text(context.tr("me.settings"), fontSize = 28.sp, fontFamily = commonsSans())
+        Text(context.tr("settings.privacy"), fontWeight = FontWeight.Medium)
+        profile?.let { p ->
+            listOf("findById" to "settings.findById", "findByQr" to "settings.findByQr", "findByLink" to "settings.findByLink").forEach { (key, label) ->
+                val on = p.optBoolean(key, true)
+                Text((if (on) "✓ " else "○ ") + context.tr(label), modifier = Modifier.clickable { patch(JSONObject().put(key, !on)) }, fontFamily = commonsSans())
+            }
+        }
         listOf("zh-Hant", "en", "ja", "zh-Hans", "ko").forEach { loc ->
             Text(loc, modifier = Modifier.clickable {
                 context.commonsApp.api.locale = loc
-                context.commonsApp.api.let { api ->
-                    Thread { runCatching { api.patch("/api/v1/me", JSONObject().put("locale", loc)) } }.start()
+                patch(JSONObject().put("locale", loc))
+            }, fontFamily = commonsSans())
+        }
+        Text(context.tr("settings.sessions"), fontWeight = FontWeight.Medium)
+        if (sessions.isEmpty()) Text(context.tr("notifications.empty"), fontFamily = commonsSans())
+        sessions.forEach { session ->
+            Text(
+                session.optString("platform") + if (session.optBoolean("current")) " ·" else "",
+                modifier = Modifier.clickable {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { context.commonsApp.api.delete("/api/v1/me/sessions/${session.getString("id")}") }
+                        sessions = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/me/sessions").arr("sessions") }
+                    }
+                },
+                fontFamily = commonsSans(),
+            )
+        }
+        Text(context.tr("settings.blocked"), fontWeight = FontWeight.Medium)
+        blocked.forEach { person ->
+            Text(person.optString("displayName"), modifier = Modifier.clickable {
+                scope.launch {
+                    withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/blocks", JSONObject().put("identityId", person.getString("identityId")).put("block", false)) }
+                    blocked = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/blocks").arr("blocked") }
                 }
             }, fontFamily = commonsSans())
         }
         Text(context.tr("settings.export"), modifier = Modifier.clickable {
-            Thread { runCatching { context.commonsApp.api.get("/api/v1/me/export") } }.start()
-        })
+            scope.launch {
+                val data = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/me/export") }
+                val file = File(context.cacheDir, "commons-export.json")
+                file.writeText(data.toString())
+                exported = file.name
+            }
+        }, fontFamily = commonsSans())
+        if (exported.isNotEmpty()) Text(exported, fontFamily = commonsSans())
+        Text((if (secure) "✓ " else "○ ") + context.tr("settings.secure"), modifier = Modifier.clickable {
+            secure = !secure
+            context.commonsApp.api.flagSecure = secure
+        }, fontFamily = commonsSans())
+        Text(context.tr("settings.deleteAccount"), modifier = Modifier.clickable {
+            scope.launch {
+                withContext(Dispatchers.IO) { context.commonsApp.api.delete("/api/v1/me", JSONObject().put("confirm", "delete").put("scope", "identity")) }
+                context.commonsApp.api.token = null
+                context.commonsApp.api.refreshToken = null
+                nav.popBackStack()
+            }
+        }, fontFamily = commonsSans())
         Text(context.tr("settings.terms"), modifier = Modifier.clickable { nav.navigate("legal/terms") })
         Text(context.tr("settings.privacyPolicy"), modifier = Modifier.clickable { nav.navigate("legal/privacy") })
         Text(context.tr("settings.guidelines"), modifier = Modifier.clickable { nav.navigate("legal/guidelines") })

@@ -16,6 +16,7 @@ export type Env = {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  COMMONS_MODERATION_URL?: string;
   FCM_SERVER_KEY?: string;
   APP_ORIGIN?: string;
 };
@@ -26,6 +27,7 @@ export type Actor = {
   admin: boolean;
   system: boolean;
   sessionId?: string;
+  stepUpAt?: number | null;
 };
 
 export type AppDeps = {

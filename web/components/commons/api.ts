@@ -8,11 +8,19 @@ export class ApiError extends Error {
   }
 }
 
+function csrfToken(): string {
+  if (typeof document === 'undefined') return '';
+  const match = document.cookie.match(/(?:^|;\s*)commons_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : '';
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData) && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
+  const csrf = csrfToken();
+  if (csrf && !headers.has('x-csrf-token')) headers.set('x-csrf-token', csrf);
   const res = await fetch(path, { ...init, headers, cache: 'no-store' });
   if (res.status === 204) return undefined as T;
   const text = await res.text();

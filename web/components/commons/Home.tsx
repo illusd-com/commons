@@ -166,7 +166,7 @@ export function Home({ initial }: { initial: string }) {
             }}>{t('friends.myQr')}</button>
             <button className="btn" onClick={() => router.push('/scan')}>{t('friends.scan')}</button>
           </div>
-          {qr ? <div className="card" dangerouslySetInnerHTML={{ __html: qr }} /> : null}
+          {qr ? <div className="card"><img alt={t('friends.myQr')} src={`data:image/svg+xml,${encodeURIComponent(qr)}`} width={180} height={180} /></div> : null}
           <h2>{t('friends.requests')}</h2>
           {(friends?.requests || []).map((r) => (
             <div className="item" key={r.id}>
@@ -191,6 +191,7 @@ export function Home({ initial }: { initial: string }) {
               <span className="avatar" style={{ background: tone(f.displayName) }}>{f.displayName.slice(0, 1)}</span>
               <span style={{ flex: 1 }}><strong>{f.nickname || f.displayName}</strong><span className="faint" style={{ display: 'block' }}>@{f.handle}</span></span>
               <button className="btn" onClick={async () => { const dm = await api<{ roomId: string }>('/api/v1/chats/dm', { method: 'POST', body: JSON.stringify({ identityId: f.identityId }) }); router.push(`/chat/${dm.roomId}`); }}>{t('tabs.chats')}</button>
+              <button className="btn" onClick={async () => { await api('/api/v1/blocks', { method: 'POST', body: JSON.stringify({ identityId: f.identityId, block: true }) }); setFriends(await api('/api/v1/friends')); }}>{t('friends.block')}</button>
               <button className="btn" onClick={async () => { await api(`/api/v1/friends/${f.identityId}/favorite`, { method: 'PUT', body: JSON.stringify({ on: !f.favorite }) }); setFriends(await api('/api/v1/friends')); }}>{f.favorite ? t('friends.unfavorite') : t('friends.favorite')}</button>
             </div>
           ))}
@@ -224,6 +225,17 @@ export function Home({ initial }: { initial: string }) {
           <h2>{me?.profile?.displayName}</h2>
           <p className="faint">@{me?.profile?.handle} · {me?.profile?.statusMessage}</p>
           <p>{me?.profile?.bio}</p>
+          <form className="stack" onSubmit={async (e) => {
+            e.preventDefault();
+            const data = new FormData(e.currentTarget);
+            await api('/api/v1/me', { method: 'PATCH', body: JSON.stringify({ displayName: data.get('displayName'), handle: data.get('handle'), bio: data.get('bio') }) });
+            await reload();
+          }}>
+            <label className="field">{t('settings.profile')}<input name="displayName" defaultValue={me?.profile?.displayName || ''} aria-label={t('settings.profile')} /></label>
+            <label className="field">{t('friends.byId')}<input name="handle" defaultValue={me?.profile?.handle || ''} aria-label={t('friends.byId')} /></label>
+            <label className="field">{t('communities.description')}<input name="bio" defaultValue={me?.profile?.bio || ''} aria-label={t('communities.description')} /></label>
+            <button className="btn primary" type="submit">{t('common.save')}</button>
+          </form>
           <div className="stack panel" style={{ marginTop: 16 }}>
             <a className="item" href="/settings"><Icon name="settings" /><span>{t('me.settings')}</span></a>
             <a className="item" href="/notifications"><Icon name="bell" /><span>{t('me.notifications')}</span></a>

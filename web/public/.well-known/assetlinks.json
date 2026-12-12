@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "cc.huhm.commons",
+      "sha256_cert_fingerprints": [
+        "44:47:90:1F:A3:70:68:EB:6D:08:29:5F:FE:FE:83:83:5C:F1:05:C5:B7:8B:37:7B:E0:2A:4A:F0:DA:7D:F0:7B"
+      ]
+    }
+  }
+]

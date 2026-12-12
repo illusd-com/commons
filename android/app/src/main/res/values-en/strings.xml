@@ -132,6 +132,7 @@
   <string name="communities_announcements">Announcements</string>
   <string name="communities_polls">Polls</string>
   <string name="communities_events">Events</string>
+  <string name="communities_reminder">Starts within a day</string>
   <string name="communities_invite">Invite link</string>
   <string name="communities_nickname">Nickname in this community</string>
   <string name="communities_slowMode">Slow mode (seconds)</string>
@@ -175,6 +176,10 @@
   <string name="settings_system">System</string>
   <string name="settings_privacy">Privacy</string>
   <string name="settings_whoCanAdd">Who can add me</string>
+  <string name="settings_findById">People can find me by ID</string>
+  <string name="settings_findByQr">People can find me by QR</string>
+  <string name="settings_findByLink">People can find me by link</string>
+  <string name="settings_secure">Hide sensitive screens from recents</string>
   <string name="settings_everyone">Everyone</string>
   <string name="settings_friendsOfFriends">Friends of friends</string>
   <string name="settings_nobody">No one</string>

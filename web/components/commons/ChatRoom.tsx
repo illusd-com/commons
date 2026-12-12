@@ -36,6 +36,7 @@ export function ChatRoom({ id }: { id: string }) {
   const [searching, setSearching] = useState(false);
   const [more, setMore] = useState(false);
   const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<Msg[] | null>(null);
   const [speed, setSpeed] = useState(1);
   const [viewer, setViewer] = useState<string | null>(null);
   const [me, setMe] = useState('');
@@ -183,7 +184,18 @@ export function ChatRoom({ id }: { id: string }) {
     (e.currentTarget as HTMLButtonElement).dataset.rec = '1';
   }
 
-  const shown = query ? msgs.filter((m) => m.body.toLowerCase().includes(query.toLowerCase())) : msgs;
+  useEffect(() => {
+    if (!searching || query.trim().length < 2) {
+      setHits(null);
+      return;
+    }
+    const handle = window.setTimeout(() => {
+      void api<{ messages: Msg[] }>(`/api/v1/rooms/${id}/search?q=${encodeURIComponent(query.trim())}`).then((d) => setHits(d.messages)).catch(() => setHits([]));
+    }, 200);
+    return () => window.clearTimeout(handle);
+  }, [query, searching, id]);
+
+  const shown = hits ?? msgs;
   const ready = text.trim().length > 0;
   const speedLabel = `${t('chat.speed')} ${speed}×`;
   const initial = (title || t('tabs.chats')).slice(0, 1);
@@ -274,20 +286,22 @@ export function ChatRoom({ id }: { id: string }) {
           <div className="attach-sheet glass">
             <IconButton label={t('chats.photo')} onClick={() => fileRef.current?.click()}><Icon name="photo" /></IconButton>
             <IconButton label={t('chats.sticker')} onClick={() => setStickersOpen((v) => !v)}><Icon name="sticker" /></IconButton>
-            <IconButton label={t('communities.polls')} onClick={async () => {
-              if (!communityId) return;
-              const question = window.prompt(t('communities.question'));
-              if (!question) return;
-              await api(`/api/v1/communities/${communityId}/polls`, { method: 'POST', body: JSON.stringify({ question, options: ['Yes', 'No'], roomId: id }) });
-              setAttach(false);
-            }}><Icon name="poll" /></IconButton>
-            <IconButton label={t('communities.events')} onClick={async () => {
-              if (!communityId) return;
-              const eventTitle = window.prompt(t('communities.eventTitle'));
-              if (!eventTitle) return;
-              await api(`/api/v1/communities/${communityId}/events`, { method: 'POST', body: JSON.stringify({ title: eventTitle, place: '', body: eventTitle, startsAt: Date.now() + 86400000 }) });
-              setAttach(false);
-            }}><Icon name="event" /></IconButton>
+            {communityId ? (
+              <>
+                <IconButton label={t('communities.polls')} onClick={async () => {
+                  const question = window.prompt(t('communities.question'));
+                  if (!question) return;
+                  await api(`/api/v1/communities/${communityId}/polls`, { method: 'POST', body: JSON.stringify({ question, options: ['Yes', 'No'], roomId: id }) });
+                  setAttach(false);
+                }}><Icon name="poll" /></IconButton>
+                <IconButton label={t('communities.events')} onClick={async () => {
+                  const eventTitle = window.prompt(t('communities.eventTitle'));
+                  if (!eventTitle) return;
+                  await api(`/api/v1/communities/${communityId}/events`, { method: 'POST', body: JSON.stringify({ title: eventTitle, place: '', body: eventTitle, startsAt: Date.now() + 86400000 }) });
+                  setAttach(false);
+                }}><Icon name="event" /></IconButton>
+              </>
+            ) : null}
           </div>
         ) : null}
         {stickersOpen ? (

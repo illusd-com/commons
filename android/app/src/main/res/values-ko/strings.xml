@@ -132,6 +132,7 @@
   <string name="communities_announcements">공지</string>
   <string name="communities_polls">투표</string>
   <string name="communities_events">행사</string>
+  <string name="communities_reminder">하루 안에 시작</string>
   <string name="communities_invite">초대 링크</string>
   <string name="communities_nickname">이 커뮤니티에서의 별명</string>
   <string name="communities_slowMode">느린 모드(초)</string>
@@ -175,6 +176,10 @@
   <string name="settings_system">시스템</string>
   <string name="settings_privacy">개인정보</string>
   <string name="settings_whoCanAdd">나를 추가할 수 있는 사람</string>
+  <string name="settings_findById">ID로 나를 찾을 수 있음</string>
+  <string name="settings_findByQr">QR로 나를 찾을 수 있음</string>
+  <string name="settings_findByLink">링크로 나를 찾을 수 있음</string>
+  <string name="settings_secure">민감한 화면을 최근 앱에서 숨기기</string>
   <string name="settings_everyone">모두</string>
   <string name="settings_friendsOfFriends">친구의 친구</string>
   <string name="settings_nobody">아무도</string>

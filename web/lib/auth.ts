@@ -27,6 +27,7 @@ export async function exchangeGoogleCode(args: {
   clientId: string;
   clientSecret: string;
   redirectUri: string;
+  codeVerifier?: string;
   fetchImpl: typeof fetch;
 }): Promise<string> {
   const body = new URLSearchParams({
@@ -36,6 +37,7 @@ export async function exchangeGoogleCode(args: {
     redirect_uri: args.redirectUri,
     grant_type: 'authorization_code',
   });
+  if (args.codeVerifier) body.set('code_verifier', args.codeVerifier);
   const res = await args.fetchImpl('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -112,35 +114,139 @@ export async function ensureProfile(
   );
 }
 
-const SESSION_MS = 60 * 86400000;
+const REFRESH_MS = 30 * 86400000;
+const ACCESS_WEB_MS = 14 * 86400000;
+const ACCESS_ANDROID_MS = 15 * 60 * 1000;
 
-export async function issueSession(db: Client, identityId: string, platform: string, userAgent: string, now: number): Promise<string> {
-  const token = randomToken(32);
-  const id = crypto.randomUUID();
-  await run(
-    db,
-    `INSERT INTO sessions (id, identity_id, token_hash, platform, created_at, expires_at, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [id, identityId, await sha256(token), platform, now, now + SESSION_MS, userAgent.slice(0, 200)],
-  );
-  return token;
+export type IssuedSession = {
+  accessToken: string;
+  refreshToken: string;
+  sessionId: string;
+  accessExpiresAt: number;
+  expiresAt: number;
+  csrf: string;
+};
+
+function accessTtl(platform: string): number {
+  return platform === 'android' ? ACCESS_ANDROID_MS : ACCESS_WEB_MS;
 }
 
-export function sessionCookie(token: string, secure: boolean): string {
-  return `commons_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? '; Secure' : ''}`;
+export async function issueSession(db: Client, identityId: string, platform: string, userAgent: string, now: number): Promise<IssuedSession> {
+  const accessToken = randomToken(32);
+  const refreshToken = randomToken(32);
+  const csrf = randomToken(18);
+  const id = crypto.randomUUID();
+  const family = crypto.randomUUID();
+  const accessExpiresAt = now + accessTtl(platform);
+  const expiresAt = now + REFRESH_MS;
+  await run(
+    db,
+    `INSERT INTO sessions (id, identity_id, token_hash, refresh_hash, family_id, platform, created_at, expires_at, access_expires_at, user_agent)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, identityId, await sha256(accessToken), await sha256(refreshToken), family, platform, now, expiresAt, accessExpiresAt, userAgent.slice(0, 200)],
+  );
+  return { accessToken, refreshToken, sessionId: id, accessExpiresAt, expiresAt, csrf };
+}
+
+export function cookieMaxAge(platform: string): number {
+  return Math.floor(accessTtl(platform) / 1000);
+}
+
+export function sessionCookie(token: string, secure: boolean, maxAge = cookieMaxAge('web')): string {
+  return `commons_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+}
+
+export function csrfCookie(token: string, secure: boolean, maxAge = cookieMaxAge('web')): string {
+  return `commons_csrf=${token}; Path=/; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
 }
 
 export function clearCookie(secure: boolean): string {
   return `commons_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`;
 }
 
-export async function sessionIdentity(db: Client, token: string, now: number): Promise<{ identityId: string; sessionId: string } | null> {
-  const row = await one<{ id: string; identity_id: string; expires_at: number; revoked_at: number | null }>(
+export function clearCsrfCookie(secure: boolean): string {
+  return `commons_csrf=; Path=/; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`;
+}
+
+type SessionRow = {
+  id: string;
+  identity_id: string;
+  family_id: string | null;
+  platform: string | null;
+  expires_at: number;
+  access_expires_at: number | null;
+  step_up_at: number | null;
+  revoked_at: number | null;
+};
+
+export async function sessionIdentity(
+  db: Client,
+  token: string,
+  now: number,
+): Promise<{ identityId: string; sessionId: string; stepUpAt: number | null; platform: string } | null> {
+  const row = await one<SessionRow>(
     db,
-    `SELECT id, identity_id, expires_at, revoked_at FROM sessions WHERE token_hash = ?`,
+    `SELECT id, identity_id, family_id, platform, expires_at, access_expires_at, step_up_at, revoked_at FROM sessions WHERE token_hash = ?`,
     [await sha256(token)],
   );
   if (!row || row.revoked_at || row.expires_at < now) return null;
-  return { identityId: row.identity_id, sessionId: row.id };
+  if (row.access_expires_at != null && row.access_expires_at < now) return null;
+  return { identityId: row.identity_id, sessionId: row.id, stepUpAt: row.step_up_at, platform: row.platform || 'web' };
+}
+
+export async function rotateRefresh(db: Client, refreshToken: string, now: number): Promise<IssuedSession> {
+  const hash = await sha256(refreshToken);
+  const row = await one<SessionRow & { refresh_hash: string }>(
+    db,
+    `SELECT id, identity_id, family_id, platform, expires_at, access_expires_at, step_up_at, revoked_at, refresh_hash FROM sessions WHERE refresh_hash = ?`,
+    [hash],
+  );
+  if (!row) {
+    const seen = await one<{ family_id: string }>(db, `SELECT family_id FROM refresh_seen WHERE token_hash = ?`, [hash]);
+    if (seen) {
+      await run(db, `UPDATE sessions SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL`, [now, seen.family_id]);
+      throw new HttpError(401, 'replay');
+    }
+    throw new HttpError(401, 'unauthorized');
+  }
+  if (row.revoked_at || row.expires_at < now) throw new HttpError(401, 'unauthorized');
+  const accessToken = randomToken(32);
+  const nextRefresh = randomToken(32);
+  const csrf = randomToken(18);
+  const platform = row.platform || 'android';
+  const accessExpiresAt = now + accessTtl(platform);
+  await run(db, `INSERT INTO refresh_seen (token_hash, family_id, expires_at) VALUES (?, ?, ?)`, [hash, row.family_id || row.id, row.expires_at]);
+  await run(
+    db,
+    `UPDATE sessions SET token_hash = ?, refresh_hash = ?, access_expires_at = ? WHERE id = ?`,
+    [await sha256(accessToken), await sha256(nextRefresh), accessExpiresAt, row.id],
+  );
+  return { accessToken, refreshToken: nextRefresh, sessionId: row.id, accessExpiresAt, expiresAt: row.expires_at, csrf };
+}
+
+export async function stepUpSession(db: Client, sessionId: string, now: number): Promise<{ accessToken: string; accessExpiresAt: number; csrf: string; platform: string }> {
+  const row = await one<{ platform: string | null; expires_at: number; revoked_at: number | null }>(
+    db,
+    `SELECT platform, expires_at, revoked_at FROM sessions WHERE id = ?`,
+    [sessionId],
+  );
+  if (!row || row.revoked_at || row.expires_at < now) throw new HttpError(401, 'unauthorized');
+  const accessToken = randomToken(32);
+  const csrf = randomToken(18);
+  const platform = row.platform || 'web';
+  const accessExpiresAt = now + accessTtl(platform);
+  await run(db, `UPDATE sessions SET token_hash = ?, access_expires_at = ?, step_up_at = ? WHERE id = ?`, [
+    await sha256(accessToken),
+    accessExpiresAt,
+    now,
+    sessionId,
+  ]);
+  return { accessToken, accessExpiresAt, csrf, platform };
+}
+
+export async function pkceChallenge(verifier: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return Buffer.from(buf).toString('base64url');
 }
 
 export type Assertion = {
@@ -160,13 +266,14 @@ export async function verifyAssertion(token: string, env: Env, db: Client, now: 
   try {
     if (env.COMMONS_S2S_PUBLIC_KEY && env.COMMONS_S2S_PUBLIC_KEY.includes('BEGIN')) {
       const key = await importSPKI(env.COMMONS_S2S_PUBLIC_KEY, 'EdDSA');
-      payload = (await jwtVerify(token, key, { issuer: 'splinklez', audience: 'commons-internal' })).payload;
+      payload = (await jwtVerify(token, key, { issuer: 'splinklez', audience: 'commons-internal', currentDate: new Date(now) })).payload;
     } else if (secret) {
       payload = (
         await jwtVerify(token, new TextEncoder().encode(secret), {
           issuer: 'splinklez',
           audience: 'commons-internal',
           algorithms: ['HS256'],
+          currentDate: new Date(now),
         })
       ).payload;
     } else {
@@ -178,7 +285,10 @@ export async function verifyAssertion(token: string, env: Env, db: Client, now: 
   }
   const iat = Number(payload.iat ?? 0);
   const exp = Number(payload.exp ?? 0);
-  if (!iat || !exp || exp - iat > 60 || exp <= now / 1000) throw new HttpError(401, 'unauthorized');
+  const nowSec = Math.floor(now / 1000);
+  const skew = 30;
+  if (!iat || !exp || exp <= iat || exp - iat > 60) throw new HttpError(401, 'unauthorized');
+  if (iat > nowSec + skew || exp < nowSec - skew) throw new HttpError(401, 'unauthorized');
   if (payload.realm !== 'splinklez') throw new HttpError(401, 'unauthorized');
   const jti = typeof payload.jti === 'string' ? payload.jti : '';
   if (jti.length < 8) throw new HttpError(401, 'unauthorized');

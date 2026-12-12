@@ -43,12 +43,30 @@ export default function Settings() {
             <option value="nobody">{t('settings.nobody')}</option>
           </select>
         </label>
+        <label><input type="checkbox" checked={profile.findById} onChange={(e) => patch({ findById: e.target.checked })} /> {t('settings.findById')}</label>
+        <label><input type="checkbox" checked={profile.findByQr} onChange={(e) => patch({ findByQr: e.target.checked })} /> {t('settings.findByQr')}</label>
+        <label><input type="checkbox" checked={profile.findByLink} onChange={(e) => patch({ findByLink: e.target.checked })} /> {t('settings.findByLink')}</label>
         <label><input type="checkbox" checked={profile.readReceipts} onChange={(e) => patch({ readReceipts: e.target.checked })} /> {t('settings.readReceipts')}</label>
         <label><input type="checkbox" checked={profile.showLastSeen} onChange={(e) => patch({ showLastSeen: e.target.checked })} /> {t('settings.lastSeen')}</label>
         <label><input type="checkbox" checked={profile.allowDmFromStrangers} onChange={(e) => patch({ allowDmFromStrangers: e.target.checked })} /> {t('settings.strangerDm')}</label>
         <label className="field">{t('me.status')}<input defaultValue={profile.statusMessage} onBlur={(e) => patch({ statusMessage: e.target.value })} /></label>
         <h2>{t('settings.notifications')}</h2>
         <label><input type="checkbox" checked={profile.notifPush} onChange={(e) => patch({ notifPush: e.target.checked })} /> {t('settings.notifications')}</label>
+        <button className="btn" type="button" onClick={async () => {
+          const cfg = await api<{ configured: boolean; publicKey: string }>('/api/v1/push/vapid');
+          if (!cfg.configured || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+            window.alert(t('push.unavailable'));
+            return;
+          }
+          const pad = '='.repeat((4 - (cfg.publicKey.length % 4)) % 4);
+          const raw = atob(cfg.publicKey.replace(/-/g, '+').replace(/_/g, '/') + pad);
+          const key = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) key[i] = raw.charCodeAt(i);
+          const reg = await navigator.serviceWorker.ready;
+          const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+          const json = sub.toJSON();
+          await api('/api/v1/push/subscriptions', { method: 'POST', body: JSON.stringify({ kind: 'web', token: json.endpoint, p256dh: json.keys?.p256dh, auth: json.keys?.auth }) });
+        }}>{t('push.enable')}</button>
         <label><input type="checkbox" checked={profile.notifPreview} onChange={(e) => patch({ notifPreview: e.target.checked })} /> {t('settings.previews')}</label>
         <div className="row">
           <label className="field">{t('settings.quiet')}<input placeholder="22:00" defaultValue={profile.quietStart || ''} onBlur={(e) => patch({ quietStart: e.target.value || null })} /></label>
@@ -74,7 +92,7 @@ export default function Settings() {
           location.href = '/';
         }}>{t('settings.deleteConfirm')}</button>
         <p className="faint"><a href="/legal/terms">{t('settings.terms')}</a> · <a href="/legal/privacy">{t('settings.privacyPolicy')}</a> · <a href="/legal/guidelines">{t('settings.guidelines')}</a></p>
-        <p className="faint">{t('settings.about')} Commons 0.2.0</p>
+        <p className="faint">{t('settings.about')} Commons 0.3.0</p>
       </section>
     </main>
   );
