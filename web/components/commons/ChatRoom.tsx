@@ -111,7 +111,7 @@ export function ChatRoom({ id }: { id: string }) {
           setMsgs((m) => [...older.messages, ...m]);
         }}>{t('chat.loadOlder')}</button>
         {shown.map((m) => (
-          <article key={m.id} className={`bubble ${m.senderId === me ? 'mine' : ''} ${m.id.startsWith('local') ? 'just' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu(m); }}>
+          <article key={m.id} className={`bubble ${m.senderId === me ? 'mine' : ''} ${m.kind === 'sticker' ? 'sticker' : ''} ${m.kind === 'voice' ? 'voice' : ''} ${m.id.startsWith('local') ? 'just' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu(m); }}>
             <div className="faint">{m.sender?.displayName}</div>
             {m.replyTo ? <div className="faint">{t('chat.reply')}</div> : null}
             {m.state === 'recalled' ? <em>{m.sender?.displayName} {t('chats.recalled')}</em> : null}
@@ -120,7 +120,7 @@ export function ChatRoom({ id }: { id: string }) {
             {m.meta?.stickerId ? <img alt={m.meta.stickerId} src={stickers.find((s) => s.id === m.meta?.stickerId)?.src || ''} width={96} height={96} /> : null}
             {m.attachments.map((a) => <button key={a.mediaId} onClick={() => setViewer(mediaUrl(a.mediaId))}><img alt="" src={mediaUrl(a.mediaId)} style={{ maxWidth: 220, borderRadius: 12 }} /></button>)}
             {m.kind === 'voice' ? <audio controls src={m.attachments[0] ? mediaUrl(m.attachments[0].mediaId) : ''} onPlay={(e) => { (e.target as HTMLAudioElement).playbackRate = speed; }} /> : null}
-            <div className="faint">{m.editedAt ? t('chat.edited') : ''} {new Date(m.createdAt).toLocaleString()}</div>
+            <div className="faint">{m.editedAt ? t('chat.edited') : ''} {new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
             <div className="row">
               {m.reactions.map((r) => <button key={r.emoji + r.identityId} onClick={() => api(`/api/v1/messages/${m.id}/reactions/${encodeURIComponent(r.emoji)}`, { method: 'DELETE' }).then(load)}>{r.emoji}</button>)}
               {['👍', '❤️', '😂'].map((emoji) => <button key={emoji} onClick={() => api(`/api/v1/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`, { method: 'PUT' }).then(load)}>{emoji}</button>)}

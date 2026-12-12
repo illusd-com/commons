@@ -1,7 +1,11 @@
 package cc.huhm.commons
 
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,13 +26,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,11 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,12 +61,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
-private val Ink = Color(0xFF1C1917)
-private val Paper = Color(0xFFF3F0EA)
-private val Action = Color(0xFF0F6E56)
-private val Inter = FontFamily(Font(R.font.inter_tight, FontWeight.Normal), Font(R.font.inter_tight, FontWeight.Medium))
-private val Accent = FontFamily(Font(R.font.instrument_serif_italic, FontWeight.Normal, FontStyle.Italic))
 
 @Composable
 fun CommonsNav(link: String?) {
@@ -89,8 +85,24 @@ fun CommonsNav(link: String?) {
 
 @Composable
 private fun Boot(nav: NavHostController, link: String?) {
-    val api = LocalContext.current.commonsApp.api
+    val context = LocalContext.current
+    val api = context.commonsApp.api
+    val alpha = remember { Animatable(0f) }
+    val shift = remember { Animatable(12f) }
+    val ease = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
     LaunchedEffect(Unit) {
+        val reduced = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        if (reduced) {
+            alpha.snapTo(1f)
+            shift.snapTo(0f)
+        } else {
+            launch {
+                alpha.animateTo(1f, tween(640, easing = ease))
+            }
+            launch {
+                shift.animateTo(0f, tween(640, easing = ease))
+            }
+        }
         val dest = when {
             api.token.isNullOrBlank() -> "sign"
             else -> runCatching { withContext(Dispatchers.IO) { api.get("/api/v1/me") } }.getOrNull()?.let { me ->
@@ -100,7 +112,21 @@ private fun Boot(nav: NavHostController, link: String?) {
         val next = if (link?.startsWith("/add/") == true) "add/${link.removePrefix("/add/")}" else dest
         nav.navigate(next) { popUpTo("boot") { inclusive = true } }
     }
-    Box(Modifier.fillMaxSize().background(Paper), contentAlignment = Alignment.Center) { Text("Commons", fontFamily = Accent, fontSize = 40.sp) }
+    Box(Modifier.fillMaxSize().background(commonsPaper())) {
+        LineWaves(Modifier.fillMaxSize(), commonsInk().copy(alpha = 0.45f))
+        Text(
+            "Commons",
+            modifier = Modifier.align(Alignment.Center).graphicsLayer {
+                this.alpha = alpha.value
+                translationY = shift.value
+            },
+            fontFamily = commonsSans(),
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 48.sp,
+            letterSpacing = (-1.4).sp,
+            color = commonsInk(),
+        )
+    }
 }
 
 @Composable
@@ -109,13 +135,24 @@ private fun Sign(nav: NavHostController) {
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf("") }
     val t = remember { { key: String -> context.tr(key) } }
-    DistortionWave(play = true, reduced = false, Modifier.fillMaxSize().background(Paper)) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Spacer(Modifier.height(48.dp))
-            Text(t("intro.title"), fontFamily = Inter, fontSize = 36.sp, color = Ink)
-            Text(t("intro.lead"), fontFamily = Inter, color = Ink.copy(alpha = 0.7f))
-            Text(t("intro.fact"), fontFamily = Inter)
-            Button(onClick = {
+    val latin = Locale.getDefault().language == "en"
+    Box(Modifier.fillMaxSize().background(commonsPaper())) {
+        LineWaves(Modifier.fillMaxSize(), commonsInk().copy(alpha = 0.4f))
+        Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Spacer(Modifier.height(36.dp))
+            Text(t("land_kicker"), fontFamily = commonsSans(), fontSize = 13.sp, letterSpacing = 2.sp, color = LocalPalette.current.mute)
+            Text("Commons", fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 64.sp, letterSpacing = (-1.6).sp, color = commonsInk())
+            Text(t("land_tag_before"), fontFamily = commonsSans(), fontSize = 28.sp, color = commonsInk())
+            Text(
+                t("land_tag_accent"),
+                fontFamily = if (latin) commonsAccent() else commonsSans(),
+                fontStyle = if (latin) FontStyle.Italic else FontStyle.Normal,
+                fontWeight = if (latin) FontWeight.Normal else FontWeight.Medium,
+                fontSize = 32.sp,
+                color = commonsInk(),
+            )
+            Spacer(Modifier.height(12.dp))
+            InkButton(onClick = {
                 scope.launch {
                     val idToken = googleToken(context)
                     if (idToken == null) { error = t("intro.missingGoogle"); return@launch }
@@ -126,7 +163,7 @@ private fun Sign(nav: NavHostController) {
                     nav.navigate("boot") { popUpTo("sign") { inclusive = true } }
                 }
             }) { Text(t("intro.signIn")) }
-            if (error.isNotEmpty()) Text(error)
+            if (error.isNotEmpty()) Text(error, color = commonsInk())
         }
     }
 }
@@ -151,16 +188,16 @@ private fun Onboarding(nav: NavHostController) {
     var handle by remember { mutableStateOf("") }
     var age by remember { mutableStateOf("adult") }
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().background(Paper).padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(t("onboarding.title"), fontFamily = Inter, fontSize = 28.sp)
-        Text(t("onboarding.rules"), fontFamily = Inter)
-        BasicTextField(name, { name = it }, textStyle = TextStyle(fontFamily = Inter, fontSize = 16.sp), modifier = Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(12.dp)).padding(12.dp))
-        BasicTextField(handle, { handle = it }, textStyle = TextStyle(fontFamily = Inter, fontSize = 16.sp), modifier = Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(12.dp)).padding(12.dp))
+    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(t("onboarding.title"), fontFamily = commonsSans(), fontSize = 28.sp)
+        Text(t("onboarding.rules"), fontFamily = commonsSans())
+        BasicTextField(name, { name = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
+        BasicTextField(handle, { handle = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
         Row {
-            Button(onClick = { age = "adult" }) { Text(t("onboarding.adult")) }
-            Button(onClick = { age = "minor" }) { Text(t("onboarding.minor")) }
+            InkButton(onClick = { age = "adult" }) { Text(t("onboarding.adult")) }
+            InkButton(onClick = { age = "minor" }) { Text(t("onboarding.minor")) }
         }
-        Button(onClick = {
+        InkButton(onClick = {
             scope.launch {
                 withContext(Dispatchers.IO) {
                     val api = context.commonsApp.api
@@ -201,18 +238,18 @@ private fun Home(nav: NavHostController) {
             me = api.get("/api/v1/me")
         }
     }
-    Box(Modifier.fillMaxSize().background(Paper)) {
-        HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+    Box(Modifier.fillMaxSize().background(commonsPaper())) {
+        HorizontalPager(pager, Modifier.fillMaxSize().padding(bottom = 96.dp)) { page ->
             when (page) {
                 0 -> JsonList(context.tr("tabs.chats"), if (chats.isEmpty()) context.tr("chats.emptyTitle") else null, chats) {
                     nav.navigate("chat/${it.getString("id")}")
                 }
                 1 -> Column(Modifier.fillMaxSize().padding(16.dp)) {
-                    Text(context.tr("tabs.friends"), fontFamily = Inter, fontSize = 28.sp)
+                    Text(context.tr("tabs.friends"), fontFamily = commonsSans(), fontSize = 28.sp)
                     requests.forEach { req ->
                         Row {
                             Text(req.optString("fromName"), modifier = Modifier.weight(1f))
-                            if (req.optBoolean("incoming")) Button(onClick = {
+                            if (req.optBoolean("incoming")) InkButton(onClick = {
                                 scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests/${req.getString("id")}/accept") } }
                             }) { Text(context.tr("friends.accept")) }
                         }
@@ -228,52 +265,61 @@ private fun Home(nav: NavHostController) {
                                 val room = withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/chats/dm", JSONObject().put("identityId", friend.getString("identityId"))) }
                                 nav.navigate("chat/${room.getString("roomId")}")
                             }
-                        }.padding(vertical = 8.dp), fontFamily = Inter)
+                        }.padding(vertical = 8.dp), fontFamily = commonsSans())
                     }
                     if (friends.isEmpty()) Text(context.tr("friends.emptyBody"))
                 }
                 2 -> Column(Modifier.padding(16.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(context.tr("tabs.communities"), fontSize = 28.sp, fontFamily = Inter)
-                        Text(context.tr("communities.create"), modifier = Modifier.clickable { nav.navigate("new") }, color = Action)
+                        Text(context.tr("tabs.communities"), fontSize = 28.sp, fontFamily = commonsSans())
+                        Text(context.tr("communities.create"), modifier = Modifier.clickable { nav.navigate("new") }, color = commonsInk())
                     }
                     if (communities.isEmpty()) Text(context.tr("communities.emptyBody"))
                     communities.forEach { c ->
-                        Text(c.optString("name"), modifier = Modifier.clickable { nav.navigate("community/${c.getString("id")}") }.padding(vertical = 10.dp), fontFamily = Inter)
+                        Text(c.optString("name"), modifier = Modifier.clickable { nav.navigate("community/${c.getString("id")}") }.padding(vertical = 10.dp), fontFamily = commonsSans())
                     }
                 }
                 3 -> Column(Modifier.padding(16.dp)) {
-                    Text(context.tr("discover.trending"), fontSize = 28.sp, fontFamily = Inter)
+                    Text(context.tr("discover.trending"), fontSize = 28.sp, fontFamily = commonsSans())
                     discover.forEach { c -> Text(c.optString("name"), modifier = Modifier.clickable { nav.navigate("community/${c.getString("id")}") }.padding(vertical = 8.dp)) }
                     Text(context.tr("discover.people"), fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 16.dp))
                     people.forEach { Text(it.optString("displayName")) }
                 }
                 else -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(me?.optJSONObject("profile")?.optString("displayName") ?: context.tr("tabs.me"), fontSize = 28.sp, fontFamily = Inter)
-                    Text("@" + (me?.optJSONObject("profile")?.optString("handle") ?: ""), fontFamily = Inter)
-                    Text(context.tr("me.settings"), color = Action, modifier = Modifier.clickable { nav.navigate("settings") })
-                    Text(context.tr("me.notifications"), color = Action, modifier = Modifier.clickable { nav.navigate("notifications") })
-                    if (me?.optBoolean("admin") == true) Text(context.tr("admin.title"), color = Action, modifier = Modifier.clickable { nav.navigate("admin") })
+                    Text(me?.optJSONObject("profile")?.optString("displayName") ?: context.tr("tabs.me"), fontSize = 28.sp, fontFamily = commonsSans())
+                    Text("@" + (me?.optJSONObject("profile")?.optString("handle") ?: ""), fontFamily = commonsSans())
+                    Text(context.tr("me.settings"), color = commonsInk(), modifier = Modifier.clickable { nav.navigate("settings") })
+                    Text(context.tr("me.notifications"), color = commonsInk(), modifier = Modifier.clickable { nav.navigate("notifications") })
+                    if (me?.optBoolean("admin") == true) Text(context.tr("admin.title"), color = commonsInk(), modifier = Modifier.clickable { nav.navigate("admin") })
                 }
             }
         }
-        LiquidGlass(Modifier.align(Alignment.BottomCenter).padding(16.dp).navigationBarsPadding().fillMaxWidth().height(66.dp)) {
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                labels.forEachIndexed { i, label ->
-                    Column(
-                        Modifier.weight(1f).clickable {
-                            haptic(view)
-                            scope.launch { pager.animateScrollToPage(i) }
-                        },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(Modifier.size(if (pager.currentPage == i) 8.dp else 4.dp).clip(CircleShape).background(if (pager.currentPage == i) Action else Ink.copy(alpha = 0.3f)))
-                        Text(label, fontSize = 11.sp, fontFamily = Inter, color = if (pager.currentPage == i) Ink else Ink.copy(alpha = 0.55f))
-                    }
-                }
-            }
-        }
+        GlassTabBar(
+            labels = labels,
+            index = pager.currentPage,
+            onSelect = { i ->
+                haptic(view)
+                scope.launch { pager.animateScrollToPage(i) }
+            },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).navigationBarsPadding().fillMaxWidth(),
+        )
     }
+}
+
+private val AvatarTones = listOf(
+    Color(0xFF8C7B6A),
+    Color(0xFF6F7F86),
+    Color(0xFF7E8770),
+    Color(0xFF8A7686),
+    Color(0xFF9A8068),
+    Color(0xFF6C7A8C),
+    Color(0xFF8B7A70),
+)
+
+private fun avatarTone(name: String): Color {
+    var n = 0
+    name.forEach { n = (n + it.code) % AvatarTones.size }
+    return AvatarTones[n]
 }
 
 private fun haptic(view: View) {
@@ -283,12 +329,23 @@ private fun haptic(view: View) {
 @Composable
 private fun JsonList(title: String, empty: String?, rows: List<JSONObject>, onClick: (JSONObject) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp)) {
-        item { Text(title, fontSize = 28.sp, fontFamily = Inter) }
+        item { Text(title, fontSize = 28.sp, fontFamily = commonsSans()) }
         if (rows.isEmpty() && empty != null) item { Text(empty, modifier = Modifier.padding(top = 12.dp)) }
         items(rows, key = { it.optString("id") }) { row ->
-            Column(Modifier.fillMaxWidth().clickable { onClick(row) }.padding(vertical = 10.dp)) {
-                Text(row.optString("title").ifBlank { row.optString("name") }, fontFamily = Inter, fontWeight = FontWeight.Medium)
-                Text(row.optJSONObject("lastMessage")?.optString("body").orEmpty(), color = Ink.copy(alpha = 0.6f), fontSize = 14.sp)
+            val title = row.optString("title").ifBlank { row.optString("name") }
+            Row(
+                Modifier.fillMaxWidth().clickable { onClick(row) }.padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(avatarTone(title)),
+                    contentAlignment = Alignment.Center,
+                ) { Text(title.take(1), color = Color.White, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold) }
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
+                    Text(row.optJSONObject("lastMessage")?.optString("body").orEmpty(), color = LocalPalette.current.mute, fontSize = 14.sp, maxLines = 1)
+                }
             }
         }
     }
@@ -299,25 +356,38 @@ private fun Chat(nav: NavHostController, id: String) {
     val context = LocalContext.current
     var messages by remember { mutableStateOf(listOf<JSONObject>()) }
     var text by remember { mutableStateOf("") }
+    var meId by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     LaunchedEffect(id) {
-        messages = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/rooms/$id/messages").arr("messages") }
+        val api = context.commonsApp.api
+        meId = withContext(Dispatchers.IO) { api.get("/api/v1/me").optJSONObject("identity")?.optString("id").orEmpty() }
+        messages = withContext(Dispatchers.IO) { api.get("/api/v1/rooms/$id/messages").arr("messages") }
     }
-    Column(Modifier.fillMaxSize().background(Paper)) {
-        Text(context.tr("common.back"), modifier = Modifier.padding(16.dp).clickable { nav.popBackStack() }, color = Action)
+    Column(Modifier.fillMaxSize().background(commonsPaper())) {
+        Text(context.tr("common.back"), modifier = Modifier.padding(16.dp).clickable { nav.popBackStack() }, color = commonsInk(), fontFamily = commonsSans())
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             items(messages, key = { it.optString("id") }) { msg ->
-                val mine = false
-                Text(
-                    if (msg.optString("state") == "recalled") context.tr("chats.recalled") else msg.optString("body"),
-                    modifier = Modifier.padding(vertical = 4.dp).background(if (mine) Action.copy(0.15f) else Color.White, RoundedCornerShape(16.dp)).padding(10.dp),
-                    fontFamily = Inter,
-                )
+                val mine = meId.isNotEmpty() && msg.optString("senderId") == meId
+                val body = if (msg.optString("state") == "recalled") context.tr("chats.recalled") else msg.optString("body")
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                    Text(
+                        body,
+                        modifier = Modifier
+                            .fillMaxWidth(0.78f)
+                            .background(if (mine) commonsInk() else commonsSurface(), RoundedCornerShape(22.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        fontFamily = commonsSans(),
+                        color = if (mine) LocalPalette.current.onInk else commonsInk(),
+                    )
+                }
             }
         }
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(text, { text = it }, modifier = Modifier.weight(1f).background(Color.White, RoundedCornerShape(16.dp)).padding(12.dp), textStyle = TextStyle(fontFamily = Inter))
-            Button(onClick = {
+        Row(
+            Modifier.padding(12.dp).clip(RoundedCornerShape(28.dp)).background(commonsSurface()).padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(text, { text = it }, modifier = Modifier.weight(1f).padding(12.dp), textStyle = TextStyle(fontFamily = commonsSans(), color = commonsInk(), fontSize = 16.sp))
+            InkButton(onClick = {
                 val body = text
                 text = ""
                 scope.launch {
@@ -344,12 +414,12 @@ private fun Community(nav: NavHostController, id: String) {
         events = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/communities/$id/events").arr("events") }.getOrDefault(emptyList()) }
     }
     val community = info?.optJSONObject("community")
-    Column(Modifier.fillMaxSize().background(Paper).padding(16.dp)) {
-        Text(context.tr("common.back"), color = Action, modifier = Modifier.clickable { nav.popBackStack() })
-        Text(community?.optString("name").orEmpty(), fontSize = 28.sp, fontFamily = Inter)
+    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
+        Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
+        Text(community?.optString("name").orEmpty(), fontSize = 28.sp, fontFamily = commonsSans())
         Text(community?.optString("description").orEmpty())
         if (info?.optJSONObject("membership") == null) {
-            Button(onClick = {
+            InkButton(onClick = {
                 scope.launch {
                     withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/communities/$id/join", JSONObject().put("acceptRules", true)) }
                     info = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/communities/$id") }
@@ -358,7 +428,7 @@ private fun Community(nav: NavHostController, id: String) {
         }
         Text(context.tr("communities.polls"), fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
         polls.forEach { poll ->
-            Text(poll.optString("question"), fontFamily = Inter)
+            Text(poll.optString("question"), fontFamily = commonsSans())
             val options = poll.optJSONArray("options")
             if (options != null) for (i in 0 until options.length()) {
                 Text(options.getString(i), modifier = Modifier.clickable {
@@ -368,12 +438,12 @@ private fun Community(nav: NavHostController, id: String) {
         }
         Text(context.tr("communities.events"), fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
         events.forEach { event ->
-            Text(event.optString("title") + " · " + DateFormat.getDateTimeInstance().format(Date(event.optLong("startsAt"))), fontFamily = Inter)
+            Text(event.optString("title") + " · " + DateFormat.getDateTimeInstance().format(Date(event.optLong("startsAt"))), fontFamily = commonsSans())
             Row {
                 listOf("going" to "communities.rsvpGoing", "maybe" to "communities.rsvpMaybe", "no" to "communities.rsvpNo").forEach { (status, key) ->
                     Text(context.tr(key), modifier = Modifier.clickable {
                         scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/events/${event.getString("id")}/rsvp", JSONObject().put("status", status)) } }
-                    }.padding(8.dp), color = Action)
+                    }.padding(8.dp), color = commonsInk())
                 }
             }
         }
@@ -392,11 +462,11 @@ private fun NewCommunity(nav: NavHostController) {
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().background(Paper).padding(16.dp)) {
-        Text(context.tr("communities.create"), fontSize = 28.sp, fontFamily = Inter)
-        BasicTextField(name, { name = it }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).background(Color.White).padding(12.dp))
-        BasicTextField(description, { description = it }, modifier = Modifier.fillMaxWidth().background(Color.White).padding(12.dp))
-        Button(onClick = {
+    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
+        Text(context.tr("communities.create"), fontSize = 28.sp, fontFamily = commonsSans())
+        BasicTextField(name, { name = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
+        BasicTextField(description, { description = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
+        InkButton(onClick = {
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
                     context.commonsApp.api.post("/api/v1/communities", JSONObject().put("name", name).put("description", description).put("category", "life"))
@@ -411,16 +481,16 @@ private fun NewCommunity(nav: NavHostController) {
 @Composable
 private fun Settings(nav: NavHostController) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize().background(Paper).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(context.tr("common.back"), color = Action, modifier = Modifier.clickable { nav.popBackStack() })
-        Text(context.tr("me.settings"), fontSize = 28.sp, fontFamily = Inter)
+    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
+        Text(context.tr("me.settings"), fontSize = 28.sp, fontFamily = commonsSans())
         listOf("zh-Hant", "en", "ja", "zh-Hans", "ko").forEach { loc ->
             Text(loc, modifier = Modifier.clickable {
                 context.commonsApp.api.locale = loc
                 context.commonsApp.api.let { api ->
                     Thread { runCatching { api.patch("/api/v1/me", JSONObject().put("locale", loc)) } }.start()
                 }
-            }, fontFamily = Inter)
+            }, fontFamily = commonsSans())
         }
         Text(context.tr("settings.export"), modifier = Modifier.clickable {
             Thread { runCatching { context.commonsApp.api.get("/api/v1/me/export") } }.start()
@@ -428,7 +498,7 @@ private fun Settings(nav: NavHostController) {
         Text(context.tr("settings.terms"), modifier = Modifier.clickable { nav.navigate("legal/terms") })
         Text(context.tr("settings.privacyPolicy"), modifier = Modifier.clickable { nav.navigate("legal/privacy") })
         Text(context.tr("settings.guidelines"), modifier = Modifier.clickable { nav.navigate("legal/guidelines") })
-        Text(BuildConfig.VERSION_NAME, fontFamily = Inter)
+        Text(BuildConfig.VERSION_NAME, fontFamily = commonsSans())
     }
 }
 
@@ -437,11 +507,11 @@ private fun Notes(nav: NavHostController) {
     val context = LocalContext.current
     var items by remember { mutableStateOf(listOf<JSONObject>()) }
     LaunchedEffect(Unit) { items = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/notifications").arr("notifications") } }
-    Column(Modifier.fillMaxSize().background(Paper).padding(16.dp)) {
-        Text(context.tr("common.back"), color = Action, modifier = Modifier.clickable { nav.popBackStack() })
-        Text(context.tr("notifications.title"), fontSize = 28.sp, fontFamily = Inter)
+    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
+        Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
+        Text(context.tr("notifications.title"), fontSize = 28.sp, fontFamily = commonsSans())
         if (items.isEmpty()) Text(context.tr("notifications.empty"))
-        items.forEach { Text(it.optString("title") + " " + it.optString("body"), modifier = Modifier.padding(vertical = 6.dp), fontFamily = Inter) }
+        items.forEach { Text(it.optString("title") + " " + it.optString("body"), modifier = Modifier.padding(vertical = 6.dp), fontFamily = commonsSans()) }
     }
 }
 
@@ -454,8 +524,8 @@ private fun Admin(nav: NavHostController) {
     LaunchedEffect(realm) {
         rows = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/admin?scope=requests&realm=$realm").arr("requests") }
     }
-    Column(Modifier.fillMaxSize().background(Paper).padding(16.dp)) {
-        Text(context.tr("common.back"), color = Action, modifier = Modifier.clickable { nav.popBackStack() })
+    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
+        Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
         Text(context.tr("admin.title"), fontSize = 28.sp)
         Row {
             Text("commons", modifier = Modifier.clickable { realm = "commons" }.padding(8.dp))
@@ -463,7 +533,7 @@ private fun Admin(nav: NavHostController) {
         }
         rows.forEach { row ->
             Text(row.optString("name"))
-            Button(onClick = {
+            InkButton(onClick = {
                 scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/moderation?realm=$realm", JSONObject().put("action", "approve").put("requestId", row.optString("id"))) } }
             }) { Text(context.tr("admin.approve")) }
         }
@@ -483,10 +553,10 @@ private fun Legal(nav: NavHostController, doc: String) {
         "privacy" -> "safety.privacyBody"
         else -> "safety.guidelinesBody"
     }
-    Column(Modifier.fillMaxSize().background(Paper).padding(16.dp)) {
-        Text(context.tr("common.back"), color = Action, modifier = Modifier.clickable { nav.popBackStack() })
-        Text(context.tr(title), fontSize = 28.sp, fontFamily = Inter)
-        Text(context.tr(body), fontFamily = Inter)
+    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
+        Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
+        Text(context.tr(title), fontSize = 28.sp, fontFamily = commonsSans())
+        Text(context.tr(body), fontFamily = commonsSans())
     }
 }
 
@@ -494,9 +564,9 @@ private fun Legal(nav: NavHostController, doc: String) {
 private fun Add(nav: NavHostController, token: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().background(Paper).padding(16.dp)) {
-        Text(context.tr("friends.add"), fontSize = 28.sp, fontFamily = Inter)
-        Button(onClick = {
+    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
+        Text(context.tr("friends.add"), fontSize = 28.sp, fontFamily = commonsSans())
+        InkButton(onClick = {
             scope.launch {
                 withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests", JSONObject().put("inviteToken", token)) }
                 nav.navigate("home")

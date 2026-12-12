@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: 'Friends, groups, and public communities.',
     start_url: '/chats',
     display: 'standalone',
-    background_color: '#f3f0ea',
-    theme_color: '#f3f0ea',
+    background_color: '#F2F0EB',
+    theme_color: '#F2F0EB',
     lang: 'zh-Hant',
     icons: [
       { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },

@@ -237,4 +237,8 @@
   <string name="cat_local">지역</string>
   <string name="communities_name">이름</string>
   <string name="communities_description">어떤 곳인지</string>
+
+  <string name="land_kicker">메시지와 커뮤니티</string>
+  <string name="land_tag_before">당신의 사람들이</string>
+  <string name="land_tag_accent">모이는 곳.</string>
 </resources>

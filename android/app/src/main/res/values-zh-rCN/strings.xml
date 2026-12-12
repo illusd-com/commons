@@ -37,7 +37,7 @@
   <string name="intro_slide3Body">大型房间有自己的名称、规则、投票和活动。你在那里用的昵称自己选。</string>
   <string name="splash_word">Commons</string>
   <string name="tabs_chats">聊天</string>
-  <string name="tabs_friends">朋友</string>
+  <string name="tabs_friends">好友</string>
   <string name="tabs_communities">社群</string>
   <string name="tabs_discover">发现</string>
   <string name="tabs_me">我</string>
@@ -237,4 +237,8 @@
   <string name="cat_local">本地</string>
   <string name="communities_name">名称</string>
   <string name="communities_description">这个社群是做什么的</string>
+
+  <string name="land_kicker">消息与社群</string>
+  <string name="land_tag_before">让你的人，</string>
+  <string name="land_tag_accent">聚在这里。</string>
 </resources>

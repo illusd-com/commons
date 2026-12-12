@@ -73,7 +73,7 @@ export default function Settings() {
           location.href = '/';
         }}>{t('settings.deleteConfirm')}</button>
         <p className="faint"><a href="/legal/terms">{t('settings.terms')}</a> · <a href="/legal/privacy">{t('settings.privacyPolicy')}</a> · <a href="/legal/guidelines">{t('settings.guidelines')}</a></p>
-        <p className="faint">{t('settings.about')} Commons 0.1.0</p>
+        <p className="faint">{t('settings.about')} Commons 0.2.0</p>
       </section>
     </main>
   );

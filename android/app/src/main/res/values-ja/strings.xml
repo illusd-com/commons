@@ -237,4 +237,8 @@
   <string name="cat_local">地元</string>
   <string name="communities_name">名前</string>
   <string name="communities_description">どんな場所か</string>
+
+  <string name="land_kicker">メッセージとコミュニティ</string>
+  <string name="land_tag_before">あなたの人たちが</string>
+  <string name="land_tag_accent">集まる場所。</string>
 </resources>

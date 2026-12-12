@@ -6,7 +6,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.Composable
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -33,11 +32,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val link = intent?.data?.path
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        window.decorView.setBackgroundColor(if (night) 0xFF171715.toInt() else 0xFFF2F0EB.toInt())
         setContent { CommonsTheme { CommonsNav(link) } }
     }
-}
-
-@Composable
-fun CommonsTheme(content: @Composable () -> Unit) {
-    content()
 }

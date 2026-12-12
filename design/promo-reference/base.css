@@ -1,0 +1,19 @@
+
+@font-face{font-family:"Inter Tight";src:url("file:///usr/share/fonts/truetype/sand-box/google/Inter Tight/InterTight-VariableFont_wght.ttf");font-weight:100 900}
+@font-face{font-family:"Instrument Serif";src:url("file:///usr/share/fonts/truetype/sand-box/google/Instrument Serif/InstrumentSerif-Regular.ttf");font-style:normal}
+@font-face{font-family:"Instrument Serif";src:url("file:///usr/share/fonts/truetype/sand-box/google/Instrument Serif/InstrumentSerif-Italic.ttf");font-style:italic}
+@font-face{font-family:"Noto Sans CJK TC";src:url("file:///workspace/commons-post/fonts/NotoSansCJK-Regular.ttc");font-weight:400}
+@font-face{font-family:"Noto Sans CJK TC";src:url("file:///workspace/commons-post/fonts/NotoSansCJK-Bold.ttc");font-weight:600 700}
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#F2F0EB;--ink:#171715;--mute:#77746E;--line:rgba(23,23,21,.10);--serif:"Instrument Serif",serif}
+html,body{width:1080px;height:1350px;overflow:hidden}
+body{position:relative;background:var(--bg);color:var(--ink);font-family:"Inter Tight","Noto Sans CJK TC","Noto Sans CJK SC","Noto Sans CJK JP","Noto Sans CJK KR",sans-serif;font-feature-settings:"ss01","cv11";-webkit-font-smoothing:antialiased}
+.pad{position:absolute;inset:0;padding:72px 80px}
+.top{display:flex;justify-content:space-between;align-items:center;font-size:20px;letter-spacing:.16em;text-transform:uppercase;color:var(--mute);font-weight:500}
+.top b{color:var(--ink);font-weight:600;letter-spacing:-.01em;text-transform:none;font-size:26px}
+.foot{position:absolute;left:80px;right:80px;bottom:60px;display:flex;justify-content:space-between;font-size:20px;color:var(--mute);letter-spacing:.02em}
+.serif{font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.01em}
+/* glass */
+.glass{background:linear-gradient(180deg,rgba(255,255,255,.62),rgba(255,255,255,.40));backdrop-filter:blur(28px) saturate(170%);-webkit-backdrop-filter:blur(28px) saturate(170%);
+ border:1px solid rgba(255,255,255,.85);box-shadow:0 24px 60px rgba(30,28,24,.16),0 2px 6px rgba(30,28,24,.06),inset 0 1.5px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(255,255,255,.35),inset 1px 0 0 rgba(255,255,255,.45)}
+.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,.55) 0%,rgba(255,255,255,0) 28%,rgba(255,255,255,0) 72%,rgba(255,255,255,.30) 100%);mix-blend-mode:screen;opacity:.7}

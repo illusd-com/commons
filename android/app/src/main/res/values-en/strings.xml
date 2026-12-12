@@ -237,4 +237,8 @@
   <string name="cat_local">Local</string>
   <string name="communities_name">Name</string>
   <string name="communities_description">What it is for</string>
+
+  <string name="land_kicker">Messaging &amp; communities</string>
+  <string name="land_tag_before">Where your people</string>
+  <string name="land_tag_accent">gather.</string>
 </resources>

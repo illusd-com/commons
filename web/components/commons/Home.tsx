@@ -7,6 +7,21 @@ import { TabBar } from './TabBar';
 import { mediaUrl, uploadImage, useLocale, useMe } from './useCommons';
 
 const TABS = ['chats', 'friends', 'communities', 'discover', 'me'] as const;
+const TONES = ['#8C7B6A', '#6F7F86', '#7E8770', '#8A7686', '#9A8068', '#6C7A8C', '#8B7A70'];
+
+function tone(name: string) {
+  let n = 0;
+  for (const ch of name) n = (n + ch.charCodeAt(0)) % TONES.length;
+  return TONES[n];
+}
+
+function when(ts: number, locale: string) {
+  const date = new Date(ts);
+  const same = date.toDateString() === new Date().toDateString();
+  return same
+    ? date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+}
 
 type Chat = {
   id: string;
@@ -100,17 +115,20 @@ export function Home({ initial }: { initial: string }) {
         <section className="app-scroll" aria-label={t('tabs.chats')}>
           <div className="top"><h1>{t('tabs.chats')}</h1><button className="btn" onClick={() => setShowArchived((v) => !v)}>{showArchived ? t('chats.unarchive') : t('chats.archive')}</button></div>
           <input className="search" placeholder={t('chats.search')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('chats.search')} />
-          {chats === null ? <div className="skel" /> : visibleChats.length === 0 ? (
-            <div className="empty"><h2>{t('chats.emptyTitle')}</h2><p className="muted">{t('chats.emptyBody')}</p></div>
+          {chats === null ? null : visibleChats.length === 0 ? (
+            <div className="empty"><h2>{t('chats.emptyTitle')}</h2><p>{t('chats.emptyBody')}</p></div>
           ) : visibleChats.map((chat) => (
-            <a className="item enter" key={chat.id} href={`/chat/${chat.id}`}>
-              <span className="avatar">{chat.title.slice(0, 1)}</span>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <strong>{chat.pinned ? '📌 ' : ''}{chat.title}</strong>
-                <span className="faint" style={{ display: 'block' }}>{chat.draft ? `${t('chats.draft')}: ${chat.draft}` : chat.lastMessage?.body || t(`chats.${chat.lastMessage?.kind || 'photo'}`)}</span>
+            <a className={chat.pinned ? 'chat-row pinned' : 'chat-row'} key={chat.id} href={`/chat/${chat.id}`}>
+              <span className="avatar" style={{ background: tone(chat.title) }}>{chat.title.slice(0, 1)}</span>
+              <span style={{ minWidth: 0 }}>
+                <strong>{chat.title}</strong>
+                <span className="preview">{chat.draft ? `${t('chats.draft')}: ${chat.draft}` : chat.lastMessage?.body || t(`chats.${chat.lastMessage?.kind || 'photo'}`)}</span>
               </span>
-              {!chat.notify ? <span className="faint">{t('chats.mute')}</span> : null}
-              {chat.unread > 0 ? <span className="badge">{chat.unread}</span> : null}
+              <span className="chat-meta">
+                <span>{chat.lastMessage ? when(chat.lastMessage.createdAt, locale) : ''}</span>
+                {!chat.notify ? <span className="faint">{t('chats.mute')}</span> : null}
+                {chat.unread > 0 ? <span className="badge">{chat.unread}</span> : null}
+              </span>
             </a>
           ))}
         </section>
@@ -159,7 +177,7 @@ export function Home({ initial }: { initial: string }) {
           ))}
           {(friends?.friends || []).length === 0 ? <div className="empty"><h2>{t('friends.emptyTitle')}</h2><p className="muted">{t('friends.emptyBody')}</p></div> : (friends?.friends || []).filter((f) => !f.hidden).map((f) => (
             <div className="item" key={f.identityId}>
-              <span className="avatar">{f.displayName.slice(0, 1)}</span>
+              <span className="avatar" style={{ background: tone(f.displayName) }}>{f.displayName.slice(0, 1)}</span>
               <span style={{ flex: 1 }}><strong>{f.nickname || f.displayName}</strong><span className="faint" style={{ display: 'block' }}>@{f.handle}</span></span>
               <button className="btn" onClick={async () => { const dm = await api<{ roomId: string }>('/api/v1/chats/dm', { method: 'POST', body: JSON.stringify({ identityId: f.identityId }) }); router.push(`/chat/${dm.roomId}`); }}>{t('tabs.chats')}</button>
               <button className="btn" onClick={async () => { await api(`/api/v1/friends/${f.identityId}/favorite`, { method: 'PUT', body: JSON.stringify({ on: !f.favorite }) }); setFriends(await api('/api/v1/friends')); }}>{f.favorite ? t('friends.unfavorite') : t('friends.favorite')}</button>
@@ -169,7 +187,7 @@ export function Home({ initial }: { initial: string }) {
         <section className="app-scroll">
           <div className="top"><h1>{t('tabs.communities')}</h1><a className="btn" href="/community/new">{t('communities.create')}</a></div>
           {communities === null ? <div className="skel" /> : (communities.mine.length === 0 ? <div className="empty"><h2>{t('communities.emptyTitle')}</h2><p className="muted">{t('communities.emptyBody')}</p></div> : communities.mine.map((c) => (
-            <a className="item" key={c.id} href={`/community/${c.id}`}><span className="avatar">{c.name.slice(0, 1)}</span><span><strong>{c.name}</strong><span className="faint" style={{ display: 'block' }}>{c.description}</span></span></a>
+            <a className="item" key={c.id} href={`/community/${c.id}`}><span className="avatar" style={{ background: tone(c.name) }}>{c.name.slice(0, 1)}</span><span><strong>{c.name}</strong><span className="faint" style={{ display: 'block' }}>{c.description}</span></span></a>
           )))}
         </section>
         <section className="app-scroll">
