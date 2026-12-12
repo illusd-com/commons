@@ -287,6 +287,13 @@ export function createApp(deps: AppDeps) {
           : await one<{ locale: string }>(deps.db, `SELECT locale FROM profiles WHERE realm = ? AND identity_id = ?`, [actor.realm, actor.identityId]);
         const locale = prof?.locale ? normalizeLocale(prof.locale) : localeGuess;
         if (!actor.system) await touchSeen(deps.db, actor.realm, actor.identityId, now);
+        if (actor.sessionId) {
+          await run(deps.db, `UPDATE sessions SET last_seen_at = ? WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)`, [
+            now,
+            actor.sessionId,
+            now - 60000,
+          ]);
+        }
         const bag = await bagFor(actor, req);
 
         if (parts[0] === 'media' && parts[2] === 'file' && req.method === 'GET') {

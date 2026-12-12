@@ -25,7 +25,7 @@ const FEATURES: { icon: string; title: string; body: string }[] = [
 
 const TONES = ['#8C7B6A', '#6F7F86', '#7E8770', '#8A7686', '#9A8068', '#6C7A8C'];
 const BARS = [10, 18, 30, 22, 36, 26, 14, 32, 20, 28, 12, 22, 16, 8];
-const APK = 'https://github.com/illusd-com/commons/releases/latest/download/commons-v0.3.0.apk';
+const APK = '/download';
 const SIGN = '/api/v1/auth/google?next=/chats';
 
 function Glyph({ d, size = 22 }: { d: string; size?: number }) {

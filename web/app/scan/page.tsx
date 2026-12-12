@@ -2,13 +2,15 @@
 import { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { Icon, IconLink } from '@/components/commons/Icon';
-import { useLocale } from '@/components/commons/useCommons';
+import { useLocale, useMe } from '@/components/commons/useCommons';
 
 export default function Scan() {
   const { t } = useLocale();
+  const { status } = useMe();
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState('');
   useEffect(() => {
+    if (status !== 'in') return;
     let stop = false;
     let stream: MediaStream | null = null;
     const canvas = document.createElement('canvas');
@@ -37,7 +39,8 @@ export default function Scan() {
       requestAnimationFrame(tick);
     }).catch(() => setError(t('error.generic')));
     return () => { stop = true; stream?.getTracks().forEach((tr) => tr.stop()); };
-  }, [t]);
+  }, [t, status]);
+  if (status !== 'in') return null;
   return (
     <main className="app-scroll">
       <IconLink href="/friends" label={t('common.back')}><Icon name="back" /></IconLink>

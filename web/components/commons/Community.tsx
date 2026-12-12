@@ -11,14 +11,14 @@ type Event = { id: string; title: string; body: string; place: string; startsAt:
 type Member = { identityId: string; displayName: string; nickname: string | null; role: string };
 
 export function Community({ id }: { id: string }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [data, setData] = useState<{ community: { name: string; description: string; rules: string; joinPolicy: string }; rooms: Room[]; membership: { status: string; nickname: string | null; role: string | null } | null } | null>(null);
   const [polls, setPolls] = useState<Poll[]>([]);
   const [events, setEvents] = useState<Event[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [nickname, setNickname] = useState('');
   const [question, setQuestion] = useState('');
-  const [options, setOptions] = useState('Yes\nNo');
+  const [options, setOptions] = useState(`${t('communities.yes')}\n${t('communities.no')}`);
   const [title, setTitle] = useState('');
   const [place, setPlace] = useState('');
   const [invite, setInvite] = useState('');
@@ -94,7 +94,7 @@ export function Community({ id }: { id: string }) {
           {events.map((ev) => (
             <div className="card" key={ev.id}>
               <strong>{ev.title}</strong>
-              <p className="faint">{new Date(ev.startsAt).toLocaleString()} · {ev.place}</p>
+              <p className="faint">{new Date(ev.startsAt).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · {ev.place}</p>
               {ev.startsAt - Date.now() > 0 && ev.startsAt - Date.now() < 86400000 ? <p>{t('communities.reminder')}</p> : null}
               <p>{ev.body}</p>
               <div className="row">

@@ -340,7 +340,8 @@ export const SCHEMA: string[] = [
     access_expires_at INTEGER,
     step_up_at INTEGER,
     revoked_at INTEGER,
-    user_agent TEXT
+    user_agent TEXT,
+    last_seen_at INTEGER
   )`,
   `CREATE TABLE IF NOT EXISTS refresh_seen (
     token_hash TEXT PRIMARY KEY,

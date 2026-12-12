@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { api } from './api';
 import { Icon, IconButton, IconLink } from './Icon';
-import { mediaUrl, uploadImage, useLocale } from './useCommons';
+import { uploadImage, useLocale } from './useCommons';
 
 type Msg = {
   id: string;
@@ -18,7 +18,7 @@ type Msg = {
   createdAt: number;
   editedAt: number | null;
   reactions: { emoji: string; identityId: string }[];
-  attachments: { mediaId: string }[];
+  attachments: { mediaId: string; url?: string }[];
   meta: { stickerId?: string; preview?: { title?: string; url?: string }; waveform?: number[] } | null;
 };
 
@@ -38,6 +38,8 @@ export function ChatRoom({ id }: { id: string }) {
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<Msg[] | null>(null);
   const [speed, setSpeed] = useState(1);
+  const [reacting, setReacting] = useState<string | null>(null);
+  const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [viewer, setViewer] = useState<string | null>(null);
   const [me, setMe] = useState('');
   const [title, setTitle] = useState('');
@@ -245,7 +247,12 @@ export function ChatRoom({ id }: { id: string }) {
           return (
             <div key={m.id} className="msg-block">
               {showDay ? <div className="day-line"><span>{new Date(m.createdAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })}</span></div> : null}
-              <article className={`msg ${mine ? 'mine' : 'in'} ${start ? 'start' : ''} ${end ? 'end' : ''} ${m.id.startsWith('local') ? 'just' : ''}`}>
+              <article
+                className={`msg ${mine ? 'mine' : 'in'} ${start ? 'start' : ''} ${end ? 'end' : ''} ${m.id.startsWith('local') ? 'just' : ''} ${reacting === m.id ? 'show-reacts' : ''}`}
+                onPointerDown={() => { hold.current = setTimeout(() => setReacting(m.id), 420); }}
+                onPointerUp={() => { if (hold.current) clearTimeout(hold.current); }}
+                onPointerLeave={() => { if (hold.current) clearTimeout(hold.current); }}
+              >
                 {!mine && start ? <div className="sender">{m.sender?.displayName}</div> : null}
                 <div
                   className={`bubble ${m.kind === 'sticker' ? 'sticker' : ''} ${m.kind === 'voice' ? 'voice' : ''}`}
@@ -256,8 +263,8 @@ export function ChatRoom({ id }: { id: string }) {
                   {m.state !== 'recalled' && m.kind === 'text' ? <p>{m.body}</p> : null}
                   {m.meta?.preview?.title ? <a href={m.meta.preview.url}>{m.meta.preview.title}</a> : null}
                   {m.meta?.stickerId ? <img alt={m.meta.stickerId} src={stickers.find((s) => s.id === m.meta?.stickerId)?.src || ''} width={96} height={96} /> : null}
-                  {m.attachments.map((a) => <button key={a.mediaId} className="shot" onClick={() => setViewer(mediaUrl(a.mediaId))}><img alt="" src={mediaUrl(a.mediaId)} /></button>)}
-                  {m.kind === 'voice' ? <audio controls src={m.attachments[0] ? mediaUrl(m.attachments[0].mediaId) : ''} onPlay={(e) => { (e.target as HTMLAudioElement).playbackRate = speed; }} /> : null}
+                  {m.attachments.map((a) => <button key={a.mediaId} className="shot" onClick={() => a.url && setViewer(a.url)}><img alt="" src={a.url || ''} /></button>)}
+                  {m.kind === 'voice' ? <audio controls src={m.attachments[0]?.url || ''} onPlay={(e) => { (e.target as HTMLAudioElement).playbackRate = speed; }} /> : null}
                 </div>
                 <div className="under">
                   {end ? <time dateTime={new Date(m.createdAt).toISOString()}>{m.editedAt ? `${t('chat.edited')} ` : ''}{time}</time> : null}
@@ -291,7 +298,7 @@ export function ChatRoom({ id }: { id: string }) {
                 <IconButton label={t('communities.polls')} onClick={async () => {
                   const question = window.prompt(t('communities.question'));
                   if (!question) return;
-                  await api(`/api/v1/communities/${communityId}/polls`, { method: 'POST', body: JSON.stringify({ question, options: ['Yes', 'No'], roomId: id }) });
+                  await api(`/api/v1/communities/${communityId}/polls`, { method: 'POST', body: JSON.stringify({ question, options: [t('communities.yes'), t('communities.no')], roomId: id }) });
                   setAttach(false);
                 }}><Icon name="poll" /></IconButton>
                 <IconButton label={t('communities.events')} onClick={async () => {

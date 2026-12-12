@@ -4,6 +4,7 @@ import { one, q, run } from './db';
 import { isListedAdmin, randomToken } from './auth';
 import { createMediaStore, assertUpload, makeThumb, normalizeImage, sniff, type MediaStore } from './media';
 import { containsLink, isPublicHttpUrl, maskText, mentionsOf, messageLimits, precheckText, rateLimit, sanitizePreview } from './safety';
+import { normalizeLocale, t as tr } from './i18n';
 import { HttpError, type Actor, type Env, type Realm } from './types';
 
 export type Bag = {
@@ -154,6 +155,47 @@ async function feed(db: Client, realm: Realm, rev: number, audience: string, typ
     JSON.stringify(payload),
     now,
   ]);
+}
+
+function roomName(name: string | null, locale: string): string | null {
+  if (!name) return null;
+  if (name === 'General') return tr(locale, 'rooms.general');
+  return name;
+}
+
+function pollOption(option: string, locale: string): string {
+  if (option === 'Yes') return tr(locale, 'communities.yes');
+  if (option === 'No') return tr(locale, 'communities.no');
+  return option;
+}
+
+async function viewerLocale(bag: Bag): Promise<string> {
+  const row = await one<{ locale: string }>(bag.db, `SELECT locale FROM profiles WHERE realm = ? AND identity_id = ?`, [
+    bag.actor.realm,
+    bag.actor.identityId,
+  ]);
+  return normalizeLocale(row?.locale);
+}
+
+export function sessionDevice(platform: string | null, userAgent: string | null): string {
+  const ua = userAgent || '';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
+  const parts = [browser, os].filter(Boolean);
+  if (parts.length) return parts.join(' · ');
+  if (platform === 'android') return 'Android';
+  return 'Web';
+}
+
+async function kindPreview(bag: Bag, identityId: string, kind: string, text: string): Promise<string> {
+  const trimmed = text.trim();
+  if (trimmed) return trimmed.slice(0, 80);
+  const row = await one<{ locale: string }>(bag.db, `SELECT locale FROM profiles WHERE realm = ? AND identity_id = ?`, [bag.actor.realm, identityId]);
+  const locale = normalizeLocale(row?.locale);
+  if (kind === 'sticker') return tr(locale, 'chats.sticker');
+  if (kind === 'image') return tr(locale, 'chats.photo');
+  if (kind === 'voice') return tr(locale, 'chats.voice');
+  return tr(locale, 'chat.placeholder');
 }
 
 async function notify(bag: Bag, identityId: string, kind: string, title: string, body: string, refType: string, refId: string) {
@@ -407,18 +449,24 @@ export async function deleteMe(bag: Bag, body: Row) {
 }
 
 export async function listSessions(bag: Bag) {
-  const rows = await q<Row>(bag.db, `SELECT id, platform, created_at, expires_at, user_agent FROM sessions WHERE identity_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC`, [
+  const rows = await q<Row>(bag.db, `SELECT id, platform, created_at, expires_at, user_agent, last_seen_at FROM sessions WHERE identity_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC`, [
     bag.actor.identityId,
     bag.now,
   ]);
   return {
-    sessions: rows.map((r) => ({
-      id: s(r.id),
-      platform: r.platform ? s(r.platform) : null,
-      createdAt: n(r.created_at),
-      current: s(r.id) === bag.actor.sessionId,
-      userAgent: r.user_agent ? s(r.user_agent) : null,
-    })),
+    sessions: rows.map((r) => {
+      const platform = r.platform ? s(r.platform) : null;
+      const userAgent = r.user_agent ? s(r.user_agent) : null;
+      return {
+        id: s(r.id),
+        platform,
+        createdAt: n(r.created_at),
+        lastSeenAt: r.last_seen_at ? n(r.last_seen_at) : n(r.created_at),
+        current: s(r.id) === bag.actor.sessionId,
+        userAgent,
+        device: sessionDevice(platform, userAgent),
+      };
+    }),
   };
 }
 
@@ -745,7 +793,16 @@ async function messageJson(bag: Bag, row: Row, staffView: boolean) {
     mentions: row.mentions ? JSON.parse(s(row.mentions)) : [],
     meta: row.meta && !hidden ? JSON.parse(s(row.meta)) : null,
     reactions: reactions.map((r) => ({ emoji: s(r.emoji), identityId: s(r.identity_id) })),
-    attachments: hidden ? [] : atts.map((a) => ({ mediaId: s(a.media_id), position: n(a.position) })),
+    attachments: hidden
+      ? []
+      : await Promise.all(
+          atts.map(async (a) => {
+            const mediaId = s(a.media_id);
+            const exp = bag.now + 5 * 60 * 1000;
+            const sig = await signMedia(bag.env.AUTH_SECRET, mediaId, exp);
+            return { mediaId, position: n(a.position), url: `/api/v1/media/${mediaId}/file?exp=${exp}&sig=${sig}` };
+          }),
+        ),
   };
 }
 
@@ -767,6 +824,7 @@ export async function listChats(bag: Bag) {
      ORDER BY 1`,
     [realm, id, realm, id],
   );
+  const locale = await viewerLocale(bag);
   const chats = [];
   for (const room of rooms) {
     const last = await one<Row>(
@@ -780,7 +838,7 @@ export async function listChats(bag: Bag) {
       `SELECT COUNT(*) AS n FROM messages WHERE realm = ? AND room_id = ? AND seq > ? AND state = 'ok' AND (sender_id IS NULL OR sender_id != ?)`,
       [realm, s(room.id), read, id],
     );
-    let title = room.name ? s(room.name) : '';
+    let title = roomName(room.name ? s(room.name) : null, locale) || '';
     let peer: ReturnType<typeof publicProfile> | null = null;
     if (s(room.type) === 'dm' && room.dm_key) {
       const other = s(room.dm_key).split('|').find((x) => x !== id) || '';
@@ -909,8 +967,8 @@ export async function getRoom(bag: Bag, id: string) {
     room: {
       id: s(room.id),
       type: s(room.type),
-      name: room.name ? s(room.name) : null,
-      topic: room.topic ? s(room.topic) : null,
+      name: roomName(room.name ? s(room.name) : null, await viewerLocale(bag)),
+      topic: room.topic && s(room.topic) !== 'General' ? s(room.topic) : null,
       communityId: room.community_id ? s(room.community_id) : null,
       ownerId: room.owner_id ? s(room.owner_id) : null,
       slowModeSec: n(room.slow_mode_sec),
@@ -1148,13 +1206,12 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
       : `SELECT identity_id, notify FROM room_members WHERE realm = ? AND room_id = ? AND left_at IS NULL`,
     [bag.actor.realm, s(room.type) === 'community' ? s(room.community_id) : roomId],
   );
-  const preview = text.slice(0, 80) || kind;
   if (!held) for (const member of members) {
     const mid = s(member.identity_id);
     if (mid === bag.actor.identityId) continue;
     const mentioned = mentionIds.includes(mid);
     if (s(room.type) === 'dm' || s(room.type) === 'group' || mentioned || kind === 'announce') {
-      if (n(member.notify) !== 0 || mentioned) await notify(bag, mid, 'message', s(prof.display_name), preview, 'room', roomId);
+      if (n(member.notify) !== 0 || mentioned) await notify(bag, mid, 'message', s(prof.display_name), await kindPreview(bag, mid, kind, text), 'room', roomId);
     }
   }
   const stored = await one<Row>(bag.db, `SELECT * FROM messages WHERE realm = ? AND id = ?`, [bag.actor.realm, messageId]);
@@ -1379,7 +1436,8 @@ export async function getCommunity(bag: Bag, id: string) {
     bag.actor.identityId,
   ]);
   const role = await roleOf(bag.db, bag.actor.realm, id, bag.actor.identityId, c.owner_id ? s(c.owner_id) : null);
-  return { community: communityJson(c), rooms: rooms.map((r) => ({ id: s(r.id), name: s(r.name), topic: r.topic ? s(r.topic) : '' })), membership: mem ? { status: s(mem.status), nickname: mem.nickname ? s(mem.nickname) : null, role } : null };
+  const locale = await viewerLocale(bag);
+  return { community: communityJson(c), rooms: rooms.map((r) => ({ id: s(r.id), name: roomName(s(r.name), locale) || '', topic: r.topic && s(r.topic) !== 'General' ? s(r.topic) : '' })), membership: mem ? { status: s(mem.status), nickname: mem.nickname ? s(mem.nickname) : null, role } : null };
 }
 
 export async function createCommunity(bag: Bag, body: Row) {
@@ -1415,11 +1473,10 @@ async function insertCommunity(bag: Bag, input: { name: string; topic: string; r
     [bag.actor.realm, id, input.name, input.topic, input.rules.slice(0, 1000), input.category.slice(0, 32), input.ownerId, policy, bag.now],
   );
   const roomId = crypto.randomUUID();
-  await run(bag.db, `INSERT INTO rooms (realm, id, type, community_id, name, topic, status, created_at) VALUES (?, ?, 'community', ?, 'General', ?, 'active', ?)`, [
+  await run(bag.db, `INSERT INTO rooms (realm, id, type, community_id, name, topic, status, created_at) VALUES (?, ?, 'community', ?, 'General', '', 'active', ?)`, [
     bag.actor.realm,
     roomId,
     id,
-    'General',
     bag.now,
   ]);
   await run(bag.db, `INSERT INTO community_members (realm, community_id, identity_id, joined_at, status, rules_accepted_at) VALUES (?, ?, ?, ?, 'active', ?)`, [
@@ -1566,6 +1623,7 @@ export async function createPoll(bag: Bag, communityId: string, body: Row) {
 
 export async function listPolls(bag: Bag, communityId: string) {
   await getCommunity(bag, communityId);
+  const locale = await viewerLocale(bag);
   const polls = await q<Row>(bag.db, `SELECT * FROM polls WHERE realm = ? AND community_id = ? ORDER BY created_at DESC LIMIT 40`, [bag.actor.realm, communityId]);
   const out = [];
   for (const poll of polls) {
@@ -1581,7 +1639,7 @@ export async function listPolls(bag: Bag, communityId: string) {
     out.push({
       id: s(poll.id),
       question: s(poll.question),
-      options: JSON.parse(s(poll.options_json)),
+      options: (JSON.parse(s(poll.options_json)) as string[]).map((option) => pollOption(option, locale)),
       multiple: n(poll.multiple) === 1,
       closesAt: poll.closes_at ? n(poll.closes_at) : null,
       counts: votes.map((v) => ({ option: n(v.option_index), count: n(v.n) })),
@@ -1968,7 +2026,7 @@ export async function mediaLink(bag: Bag, id: string) {
   await canReadMedia(bag, id);
   const exp = bag.now + 5 * 60 * 1000;
   const sig = await signMedia(bag.env.AUTH_SECRET, id, exp);
-  return { url: `${bag.origin}/api/v1/media/${id}/file?exp=${exp}&sig=${sig}`, expiresAt: exp };
+  return { url: `/api/v1/media/${id}/file?exp=${exp}&sig=${sig}`, expiresAt: exp };
 }
 
 export async function readMediaBytes(bag: Bag, id: string): Promise<{ bytes: Uint8Array; mime: string }> {

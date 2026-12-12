@@ -5,9 +5,15 @@ import { useRouter } from 'next/navigation';
 import { api } from './api';
 import { Icon, IconButton, IconLink } from './Icon';
 import { TabBar } from './TabBar';
-import { mediaUrl, uploadImage, useLocale, useMe } from './useCommons';
+import { uploadImage, useLocale, useMe, useSignedMedia } from './useCommons';
 
 const TABS = ['chats', 'friends', 'communities', 'discover', 'me'] as const;
+
+function SignedImg({ id, className }: { id: string; className: string }) {
+  const url = useSignedMedia(id);
+  if (!url) return <span className={className} />;
+  return <img className={className} alt="" src={url} />;
+}
 const TONES = ['#8C7B6A', '#6F7F86', '#7E8770', '#8A7686', '#9A8068', '#6C7A8C', '#8B7A70'];
 
 function tone(name: string) {
@@ -218,9 +224,9 @@ export function Home({ initial }: { initial: string }) {
         </section>
         <section className="app-scroll">
           <div className="top"><h1>{t('tabs.me')}</h1></div>
-          {me?.profile?.coverMediaId ? <img className="cover" alt="" src={mediaUrl(me.profile.coverMediaId)} /> : <div className="cover" />}
+          {me?.profile?.coverMediaId ? <SignedImg className="cover" id={me.profile.coverMediaId} /> : <div className="cover" />}
           <div className="row" style={{ marginTop: -28, paddingLeft: 16 }}>
-            {me?.profile?.avatarMediaId ? <img className="avatar-lg" alt="" src={mediaUrl(me.profile.avatarMediaId)} /> : <span className="avatar-lg">{me?.profile?.displayName?.slice(0, 1)}</span>}
+            {me?.profile?.avatarMediaId ? <SignedImg className="avatar-lg" id={me.profile.avatarMediaId} /> : <span className="avatar-lg">{me?.profile?.displayName?.slice(0, 1)}</span>}
           </div>
           <h2>{me?.profile?.displayName}</h2>
           <p className="faint">@{me?.profile?.handle} · {me?.profile?.statusMessage}</p>

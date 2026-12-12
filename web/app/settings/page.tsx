@@ -6,15 +6,16 @@ import { Icon, IconLink } from '@/components/commons/Icon';
 import { useLocale, useMe, type Me } from '@/components/commons/useCommons';
 
 export default function Settings() {
-  const { t } = useLocale();
-  const { me, reload } = useMe();
+  const { t, locale } = useLocale();
+  const { me, status, reload } = useMe();
   const [blocked, setBlocked] = useState<{ displayName: string; identityId: string }[]>([]);
-  const [sessions, setSessions] = useState<{ id: string; platform: string | null; current: boolean }[]>([]);
+  const [sessions, setSessions] = useState<{ id: string; platform: string | null; current: boolean; device?: string; lastSeenAt?: number }[]>([]);
   const profile = me?.profile;
   useEffect(() => {
+    if (status !== 'in') return;
     void api<{ blocked: { displayName: string; identityId: string }[] }>('/api/v1/blocks').then((d) => setBlocked(d.blocked)).catch(() => undefined);
-    void api<{ sessions: { id: string; platform: string | null; current: boolean }[] }>('/api/v1/me/sessions').then((d) => setSessions(d.sessions)).catch(() => undefined);
-  }, []);
+    void api<{ sessions: { id: string; platform: string | null; current: boolean; device?: string; lastSeenAt?: number }[] }>('/api/v1/me/sessions').then((d) => setSessions(d.sessions)).catch(() => undefined);
+  }, [status]);
   async function patch(body: Record<string, unknown>) {
     await api('/api/v1/me', { method: 'PATCH', body: JSON.stringify(body) });
     await reload();
@@ -25,6 +26,7 @@ export default function Settings() {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     void patch({ theme: next });
   }
+  if (status !== 'in') return null;
   if (!profile) return <main className="app-scroll"><div className="skel" /></main>;
   return (
     <main className="app-scroll">
@@ -75,7 +77,7 @@ export default function Settings() {
         <h2>{t('settings.blocked')}</h2>
         {blocked.map((p) => <div className="item" key={p.identityId}><span style={{ flex: 1 }}>{p.displayName}</span><button className="btn" onClick={async () => { await api('/api/v1/blocks', { method: 'POST', body: JSON.stringify({ identityId: p.identityId, block: false }) }); setBlocked((await api<{ blocked: typeof blocked }>('/api/v1/blocks')).blocked); }}>{t('friends.unblock')}</button></div>)}
         <h2>{t('settings.sessions')}</h2>
-        {sessions.map((s) => <div className="item" key={s.id}><span style={{ flex: 1 }}>{s.platform} {s.current ? '·' : ''}</span><button className="btn" onClick={() => api(`/api/v1/me/sessions/${s.id}`, { method: 'DELETE' }).then(() => location.reload())}>{t('settings.revoke')}</button></div>)}
+        {sessions.map((s) => <div className="item" key={s.id}><span style={{ flex: 1 }}>{s.device || s.platform || 'Web'}{s.lastSeenAt ? ` · ${new Date(s.lastSeenAt).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}{s.current ? ` · ${t('settings.thisDevice')}` : ''}</span><button className="btn" onClick={() => api(`/api/v1/me/sessions/${s.id}`, { method: 'DELETE' }).then(() => location.reload())}>{t('settings.revoke')}</button></div>)}
         <button className="btn" onClick={async () => {
           const data = await api<unknown>('/api/v1/me/export');
           const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });

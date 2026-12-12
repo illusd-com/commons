@@ -208,7 +208,7 @@
   <string name="safety_privacyTitle">プライバシー</string>
   <string name="safety_guidelinesBody">人に話しかけてください。電話番号、連絡先 ID、住所はマスクされます。未成年はリンクを投稿できません。嫌がらせ、未成年が関わる性的な内容、詐欺は削除します。ブロック、報告、退出ができます。</string>
   <string name="safety_termsBody">Commons は各地の人のためのサービスです。Google でログインします。同じ Google アカウントは Splinklez の同一人物ですが、プロフィール、友だち、メッセージは二つのレルムを越えません。設定から書き出しと削除ができます。削除は両方のレルムを消します。</string>
-  <string name="safety_privacyBody">Google の subject を保存します。メールは Google が確認済みとしたときだけ保存します。メッセージ、メディア、プッシュトークンは、そのレルムのデータベースと非公開ストレージに残ります。個人データを販売しません。メディアのリンクは5分で切れ、メンバーだけが開けます。</string>
+  <string name="safety_privacyBody">ログイン時のアカウント識別子を保存します。メールはログイン元が確認済みとしたときだけ保存します。メッセージ、メディア、プッシュトークンは、そのレルムのデータベースと非公開ストレージに残ります。個人データを販売しません。メディアのリンクは5分で切れ、メンバーだけが開けます。</string>
   <string name="error_unauthorized">続けるにはログインしてください。</string>
   <string name="error_notFound">見つかりません。</string>
   <string name="error_forbidden">それはできません。</string>

@@ -1,16 +1,19 @@
 'use client';
 import { use, useEffect, useState } from 'react';
 import { api } from '@/components/commons/api';
-import { useLocale } from '@/components/commons/useCommons';
+import { useLocale, useMe } from '@/components/commons/useCommons';
 
 export default function Add({ params }: { params: Promise<{ token: string }> }) {
   const { token } = use(params);
   const { t } = useLocale();
+  const { status } = useMe();
   const [info, setInfo] = useState<{ kind: string; profile?: { displayName: string; identityId: string; handle: string | null }; community?: { id: string; name: string } } | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    void api<NonNullable<typeof info>>(`/api/v1/invite/${token}`).then(setInfo).catch((err) => setError(err instanceof Error ? err.message : ''));
-  }, [token]);
+    if (status !== 'in') return;
+    void api<NonNullable<typeof info>>(`/api/v1/invite/${token}`).then(setInfo).catch(() => setError(''));
+  }, [token, status]);
+  if (status !== 'in') return null;
   return (
     <main className="hero">
       <h1>{t('friends.add')}</h1>

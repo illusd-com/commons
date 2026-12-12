@@ -208,7 +208,7 @@
   <string name="safety_privacyTitle">隐私</string>
   <string name="safety_guidelinesBody">对人说话，而不是对着人喊。电话、通讯 ID 和街道地址会被遮住。未成年不能发链接。骚扰、涉及未成年人的性内容和诈骗会被移除。你可以拉黑、举报和离开。</string>
   <string name="safety_termsBody">Commons 面向各地的人。你用 Google 登录。同一个 Google 帐号在 Splinklez 是同一个人，但资料、朋友和消息不会跨过两个领域。你可以在设置里导出或删除帐号。删除帐号会移除两个领域。</string>
-  <string name="safety_privacyBody">我们保存 Google subject。电子邮箱只在 Google 标记为已验证时保存。消息、媒体和推送令牌留在你所在领域的数据库和私人对象存储。我们不出售个人数据。媒体链接五分钟内失效，而且需要成员身份。</string>
+  <string name="safety_privacyBody">我们保存登录时的账号标识。电子邮箱只在登录服务标记为已验证时保存。消息、媒体和推送令牌留在你所在领域的数据库和私人对象存储。我们不出售个人数据。媒体链接五分钟内失效，而且需要成员身份。</string>
   <string name="error_unauthorized">请先登录。</string>
   <string name="error_notFound">找不到。</string>
   <string name="error_forbidden">你不能这么做。</string>

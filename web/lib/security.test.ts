@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createClient } from '@libsql/client';
+import sharp from 'sharp';
 import { createApp } from './app';
 import { issueSession } from './auth';
 import { ensureSchema } from './db';
+import { latestApkUrl } from './download';
+import { sessionDevice } from './domain';
 import { DICTS, LOCALES } from './i18n';
 import { stripJpegExif } from './media';
 import { sanitizePreview } from './safety';
@@ -214,4 +218,109 @@ test('oauth start sends pkce and state', async () => {
   assert.ok(loc.searchParams.get('state'));
   const cookie = res.headers.get('set-cookie') || '';
   assert.match(cookie, /commons_oauth=/);
+});
+
+const ALLOWED_SHARED = new Set(['Commons', 'Commons ID', 'QR code', 'Haruto', 'Ji-woo', 'Android', 'English', 'Google', 'APK', 'Web']);
+
+test('zh-Hant does not copy English UI sentences', () => {
+  const en = DICTS.en;
+  const zh = DICTS['zh-Hant'];
+  assert.notEqual(zh['chat.placeholder'], 'Message');
+  assert.notEqual(zh['rooms.general'], 'General');
+  assert.equal(zh['communities.yes'], '是');
+  assert.equal(zh['communities.no'], '否');
+  assert.equal(zh['safety.privacyBody'].includes('subject'), false);
+  assert.equal(en['safety.privacyBody'].includes('Google subject'), false);
+  for (const [key, value] of Object.entries(zh)) {
+    if (value !== en[key] || ALLOWED_SHARED.has(value)) continue;
+    const words = value.match(/[A-Za-z]{3,}/g) || [];
+    const leaked = words.filter((word) => !ALLOWED_SHARED.has(word));
+    assert.deepEqual(leaked, [], `${key} copies English: ${value}`);
+  }
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith('.tsx')) files.push(path);
+    }
+  };
+  walk(join(root, 'components'));
+  walk(join(root, 'app'));
+  const banned = [/options:\s*\[['"]Yes['"]/, /placeholder=["']Message["']/, /['"]General['"]/];
+  for (const file of files) {
+    const text = readFileSync(file, 'utf8');
+    for (const pattern of banned) assert.equal(pattern.test(text), false, `${file} matches ${pattern}`);
+  }
+});
+
+test('the download route follows the latest release asset', async () => {
+  const v1 = await latestApkUrl(async () => new Response(JSON.stringify({ assets: [{ name: 'commons-v0.1.0.apk', browser_download_url: 'https://github.com/illusd-com/commons/releases/download/v0.1.0/commons-v0.1.0.apk' }] })));
+  assert.match(v1, /commons-v0\.1\.0\.apk$/);
+  const v3 = await latestApkUrl(async () => new Response(JSON.stringify({ assets: [{ name: 'commons-v0.3.0.apk', browser_download_url: 'https://github.com/illusd-com/commons/releases/download/v0.3.0/commons-v0.3.0.apk' }] })));
+  assert.match(v3, /commons-v0\.3\.0\.apk$/);
+  const missing = await latestApkUrl(async () => new Response('no', { status: 404 }));
+  assert.equal(missing, 'https://github.com/illusd-com/commons/releases/latest');
+});
+
+test('session rows name the browser', () => {
+  assert.equal(sessionDevice('web', 'Mozilla/5.0 Chrome/120.0'), 'Chrome');
+  assert.equal(sessionDevice('android', 'Commons/0.3.0 Android'), 'Android');
+  assert.equal(sessionDevice('web', ''), 'Web');
+});
+
+test('photo and voice messages load through a signed url', async () => {
+  const { db, app } = await setup();
+  const a = await addUser(db, 'media-a', 'mediaa');
+  await db.execute({ sql: `UPDATE profiles SET locale = 'zh-Hant' WHERE identity_id = ?`, args: [a.id] });
+  const created = await app.handle(auth(a.token, 'POST', '/api/v1/communities', { name: 'Room', description: 'Here' }));
+  assert.equal(created.status, 200, await created.clone().text());
+  const ids = (await created.json()) as { roomId: string; communityId: string };
+  const community = await app.handle(auth(a.token, 'GET', `/api/v1/communities/${ids.communityId}`));
+  const rooms = ((await community.json()) as { rooms: { name: string }[] }).rooms;
+  assert.equal(rooms[0]?.name, '大廳');
+  const poll = await app.handle(auth(a.token, 'POST', `/api/v1/communities/${ids.communityId}/polls`, { question: 'Stay?', options: ['Yes', 'No'] }));
+  assert.equal(poll.status, 200, await poll.clone().text());
+  const polls = await app.handle(auth(a.token, 'GET', `/api/v1/communities/${ids.communityId}/polls`));
+  const options = ((await polls.json()) as { polls: { options: string[] }[] }).polls[0]?.options;
+  assert.deepEqual(options, ['是', '否']);
+
+  const jpeg = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 200, g: 80, b: 40 } } }).jpeg().toBuffer();
+  const photo = await app.handle(auth(a.token, 'POST', '/api/v1/media/uploads', { kind: 'image', mime: 'image/jpeg', size: jpeg.length }));
+  assert.equal(photo.status, 200, await photo.clone().text());
+  const photoUp = (await photo.json()) as { mediaId: string; uploadUrl: string };
+  const photoPut = await app.handle(new Request(photoUp.uploadUrl, { method: 'PUT', headers: { authorization: `Bearer ${a.token}` }, body: jpeg }));
+  assert.equal(photoPut.status, 200, await photoPut.clone().text());
+  const photoMsg = await app.handle(auth(a.token, 'POST', `/api/v1/rooms/${ids.roomId}/messages`, { kind: 'image', body: '', mediaIds: [photoUp.mediaId], clientMsgId: 'photo-1' }));
+  assert.equal(photoMsg.status, 200, await photoMsg.clone().text());
+
+  const voice = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x00]);
+  const voiceUpRes = await app.handle(auth(a.token, 'POST', '/api/v1/media/uploads', { kind: 'voice', mime: 'audio/webm', size: voice.length }));
+  assert.equal(voiceUpRes.status, 200, await voiceUpRes.clone().text());
+  const voiceUp = (await voiceUpRes.json()) as { mediaId: string; uploadUrl: string };
+  const voicePut = await app.handle(new Request(voiceUp.uploadUrl, { method: 'PUT', headers: { authorization: `Bearer ${a.token}` }, body: voice }));
+  assert.equal(voicePut.status, 200, await voicePut.clone().text());
+  await app.handle(auth(a.token, 'POST', `/api/v1/media/${voiceUp.mediaId}/complete`, { durationMs: 12000 }));
+  const voiceMsg = await app.handle(auth(a.token, 'POST', `/api/v1/rooms/${ids.roomId}/messages`, { kind: 'voice', body: '', mediaIds: [voiceUp.mediaId], clientMsgId: 'voice-1' }));
+  assert.equal(voiceMsg.status, 200, await voiceMsg.clone().text());
+
+  const listed = await app.handle(auth(a.token, 'GET', `/api/v1/rooms/${ids.roomId}/messages`));
+  const messages = ((await listed.json()) as { messages: { kind: string; attachments: { url: string }[] }[] }).messages;
+  for (const kind of ['image', 'voice']) {
+    const message = messages.find((item) => item.kind === kind);
+    const url = message?.attachments[0]?.url || '';
+    assert.match(url, /sig=/);
+    const unsigned = await app.handle(auth(a.token, 'GET', url.replace(/\?.*$/, '').replace('http://commons.test', '')));
+    assert.equal(unsigned.status, 401);
+    const file = await app.handle(auth(a.token, 'GET', url.replace('http://commons.test', '')));
+    assert.equal(file.status, 200, await file.clone().text());
+    assert.equal((file.headers.get('content-type') || '').startsWith(kind === 'image' ? 'image/' : 'audio/'), true);
+    assert.ok((await file.arrayBuffer()).byteLength > 0);
+  }
+
+  const sessions = await app.handle(auth(a.token, 'GET', '/api/v1/me/sessions'));
+  const row = ((await sessions.json()) as { sessions: { device: string; lastSeenAt: number }[] }).sessions[0];
+  assert.equal(row.device.length > 0, true);
+  assert.equal(row.lastSeenAt > 0, true);
 });

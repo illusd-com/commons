@@ -208,7 +208,7 @@
   <string name="safety_privacyTitle">Privacy</string>
   <string name="safety_guidelinesBody">Write to people, not at them. Phone numbers, messenger IDs, and street addresses are masked. Minors cannot post links. Harassment, sexual content involving minors, and scams are removed. You can block, report, and leave.</string>
   <string name="safety_termsBody">Commons is operated for a global audience. You sign in with Google. The same Google account is the same person as on Splinklez, but profiles, friends, and messages do not cross between the two realms. You can export or delete your account from Settings. Deleting the account removes both realms.</string>
-  <string name="safety_privacyBody">We store your Google subject id, and your email only when Google marks it verified. Message content, media, and push tokens stay in the Commons database and private object storage for the realm you are in. We do not sell personal data. Media links expire within five minutes and require membership.</string>
+  <string name="safety_privacyBody">We store the account identifier from your sign-in, and your email only when that sign-in marks it verified. Message content, media, and push tokens stay in the Commons database and private object storage for the realm you are in. We do not sell personal data. Media links expire within five minutes and require membership.</string>
   <string name="error_unauthorized">Sign in to continue.</string>
   <string name="error_notFound">That could not be found.</string>
   <string name="error_forbidden">You cannot do that.</string>
