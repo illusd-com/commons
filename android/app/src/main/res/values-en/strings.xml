@@ -237,4 +237,16 @@
   <string name="land_kicker">Messaging &amp; communities</string>
   <string name="land_tag_before">Where your people</string>
   <string name="land_tag_accent">gather.</string>
+
+  <string name="chat_online">Online</string>
+  <string name="chat_memberCount">%1$d members</string>
+  <string name="chat_zoom">Tap to zoom</string>
+  <string name="communities_yes">Yes</string>
+  <string name="communities_no">No</string>
+  <string name="realm_splinklez">Splinklez</string>
+  <string name="settings_langZhHant">Traditional Chinese</string>
+  <string name="settings_langZhHans">Simplified Chinese</string>
+  <string name="settings_langEn">English</string>
+  <string name="settings_langJa">Japanese</string>
+  <string name="settings_langKo">Korean</string>
 </resources>

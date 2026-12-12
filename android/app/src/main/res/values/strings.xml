@@ -237,4 +237,16 @@
   <string name="land_kicker">訊息與社群</string>
   <string name="land_tag_before">讓你的人，</string>
   <string name="land_tag_accent">聚在這裡。</string>
+
+  <string name="chat_online">在線上</string>
+  <string name="chat_memberCount">%1$d 位成員</string>
+  <string name="chat_zoom">點一下放大</string>
+  <string name="communities_yes">好</string>
+  <string name="communities_no">不好</string>
+  <string name="realm_splinklez">Splinklez</string>
+  <string name="settings_langZhHant">繁體中文</string>
+  <string name="settings_langZhHans">簡體中文</string>
+  <string name="settings_langEn">English</string>
+  <string name="settings_langJa">日本語</string>
+  <string name="settings_langKo">한국어</string>
 </resources>

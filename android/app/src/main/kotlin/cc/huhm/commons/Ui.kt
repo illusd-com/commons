@@ -10,8 +10,6 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.core.content.ContextCompat
@@ -23,6 +21,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -139,7 +139,7 @@ private fun Boot(nav: NavHostController, link: String?) {
     Box(Modifier.fillMaxSize().background(commonsPaper())) {
         LineWaves(Modifier.fillMaxSize(), commonsInk().copy(alpha = 0.45f))
         Text(
-            "Commons",
+            context.tr("splash.word"),
             modifier = Modifier.align(Alignment.Center).graphicsLayer {
                 this.alpha = alpha.value
                 translationY = shift.value
@@ -165,7 +165,7 @@ private fun Sign(nav: NavHostController) {
         Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Spacer(Modifier.height(36.dp))
             Text(t("land_kicker"), fontFamily = commonsSans(), fontSize = 13.sp, letterSpacing = 2.sp, color = LocalPalette.current.mute)
-            Text("Commons", fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 64.sp, letterSpacing = (-1.6).sp, color = commonsInk())
+            Text(t("splash.word"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 64.sp, letterSpacing = (-1.6).sp, color = commonsInk())
             Text(t("land_tag_before"), fontFamily = commonsSans(), fontSize = 28.sp, color = commonsInk())
             Text(
                 t("land_tag_accent"),
@@ -437,7 +437,6 @@ internal fun Glyph(icon: Int, label: String, tint: Color = commonsInk(), bg: Col
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Chat(nav: NavHostController, id: String) {
     val context = LocalContext.current
@@ -500,8 +499,20 @@ private fun Chat(nav: NavHostController, id: String) {
         meId = withContext(Dispatchers.IO) { api.get("/api/v1/me").optJSONObject("identity")?.optString("id").orEmpty() }
         val chat = withContext(Dispatchers.IO) { api.get("/api/v1/chats").arr("chats").find { it.optString("id") == id } }
         title = chat?.optString("title").orEmpty()
-        status = chat?.optJSONObject("peer")?.optString("statusMessage").orEmpty()
         communityId = chat?.optString("communityId").orEmpty()
+        val peerStatus = chat?.optJSONObject("peer")?.optString("statusMessage").orEmpty()
+        val memberCount = if (communityId.isBlank()) 0 else withContext(Dispatchers.IO) {
+            runCatching { api.get("/api/v1/communities/$communityId/members").arr("members").size }.getOrDefault(0)
+        }
+        status = when {
+            communityId.isNotBlank() && memberCount > 0 -> context.tr("chat.memberCount", memberCount)
+            communityId.isNotBlank() -> peerStatus
+            peerStatus.isNotBlank() -> peerStatus
+            else -> {
+                val seen = chat?.optJSONObject("peer")?.optLong("lastSeenAt") ?: 0L
+                if (seen > 0L && System.currentTimeMillis() - seen < 300_000L) context.tr("chat.online") else ""
+            }
+        }
         messages = withContext(Dispatchers.IO) { api.get("/api/v1/rooms/$id/messages").arr("messages") }
         stickers = withContext(Dispatchers.IO) { loadStickers(context) }
     }
@@ -525,7 +536,7 @@ private fun Chat(nav: NavHostController, id: String) {
     }
     val shown = hits ?: if (query.isBlank()) messages else messages.filter { it.optString("body").contains(query, ignoreCase = true) }
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().background(commonsPaper())) {
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -556,46 +567,24 @@ private fun Chat(nav: NavHostController, id: String) {
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(commonsInk().copy(alpha = 0.08f)))
-        LazyColumn(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 8.dp)) {
+        LazyColumn(Modifier.weight(1f).padding(vertical = 8.dp)) {
             items(shown.size, key = { shown[it].optString("id") }) { index ->
                 val msg = shown[index]
                 val mine = meId.isNotEmpty() && msg.optString("senderId") == meId
                 val prev = shown.getOrNull(index - 1)
                 val next = shown.getOrNull(index + 1)
-                val start = prev == null || prev.optString("senderId") != msg.optString("senderId")
-                val end = next == null || next.optString("senderId") != msg.optString("senderId")
-                val shape = if (mine) {
-                    RoundedCornerShape(topStart = 20.dp, topEnd = if (start) 20.dp else 8.dp, bottomEnd = if (end) 6.dp else 8.dp, bottomStart = 20.dp)
-                } else {
-                    RoundedCornerShape(topStart = if (start) 20.dp else 8.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = if (end) 6.dp else 8.dp)
-                }
-                Column(Modifier.fillMaxWidth().padding(top = if (start) 10.dp else 2.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-                    if (!mine && start) {
-                        Text(msg.optJSONObject("sender")?.optString("displayName").orEmpty(), color = LocalPalette.current.mute, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
-                    }
-                    val stickerMsg = msg.optJSONObject("meta")?.optString("stickerId").orEmpty().isNotBlank()
-                    MessageBubble(
-                        msg,
-                        mine,
-                        speed,
-                        stickerSrc = { sid -> stickers.find { it.optString("id") == sid }?.optString("src")?.let { src -> if (src.startsWith("http")) src else context.commonsApp.api.base + src } },
-                        mediaUrl = { mediaUrls[it] },
-                        onOpen = { viewer = it },
-                        onSpeed = { speed = it },
-                        modifier = Modifier.fillMaxWidth(0.78f).background(if (stickerMsg) commonsSurface() else if (mine) commonsInk() else commonsSurface(), shape).combinedClickable(
-                            onClick = {},
-                            onLongClick = { menuMsg = msg },
-                        ).padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                    if (end) {
-                        Text(
-                            DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(msg.optLong("createdAt"))),
-                            color = LocalPalette.current.mute,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
+                ChatEntry(
+                    msg,
+                    mine,
+                    start = prev == null || prev.optString("senderId") != msg.optString("senderId"),
+                    end = next == null || next.optString("senderId") != msg.optString("senderId"),
+                    speed,
+                    stickerSrc = { sid -> stickers.find { it.optString("id") == sid }?.optString("src")?.let { src -> if (src.startsWith("http")) src else context.commonsApp.api.base + src } },
+                    mediaUrl = { mediaUrls[it] },
+                    onOpen = { viewer = it },
+                    onSpeed = { speed = it },
+                    onLongClick = { menuMsg = msg },
+                )
             }
         }
         if (stickersOpen) {
@@ -628,19 +617,25 @@ private fun Chat(nav: NavHostController, id: String) {
                 }
             }
         }
+        val composerShape = RoundedCornerShape(28.dp)
         Row(
-            Modifier.padding(12.dp).clip(RoundedCornerShape(28.dp)).background(commonsSurface()).padding(6.dp),
+            Modifier.padding(horizontal = 12.dp).navigationBarsPadding().padding(bottom = 10.dp).clip(composerShape).background(commonsGlassFill()).border(1.dp, commonsGlassEdge(), composerShape).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.graphicsLayer { rotationZ = if (attach) 45f else 0f }) {
                 Glyph(R.drawable.ic_plus, context.tr("chat.attach")) { attach = !attach }
             }
-            BasicTextField(
-                text,
-                { text = it },
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp),
-                textStyle = TextStyle(fontFamily = commonsSans(), color = commonsInk(), fontSize = 16.sp),
-            )
+            Box(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp)) {
+                if (text.isEmpty()) {
+                    Text(context.tr("chat.placeholder"), color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 16.sp)
+                }
+                BasicTextField(
+                    text,
+                    { text = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = TextStyle(fontFamily = commonsSans(), color = commonsInk(), fontSize = 16.sp),
+                )
+            }
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(if (ready) commonsInk() else Color.Transparent).clickable(MutableInteractionSource(), null) {
                     if (!ready) {
@@ -745,7 +740,7 @@ private fun Chat(nav: NavHostController, id: String) {
                         scope.launch {
                             withContext(Dispatchers.IO) {
                                 when {
-                                    kind == "poll" -> context.commonsApp.api.post("/api/v1/communities/$communityId/polls", JSONObject().put("question", value).put("options", org.json.JSONArray().put("Yes").put("No")).put("roomId", id))
+                                    kind == "poll" -> context.commonsApp.api.post("/api/v1/communities/$communityId/polls", JSONObject().put("question", value).put("options", org.json.JSONArray().put(context.tr("communities.yes")).put(context.tr("communities.no"))).put("roomId", id))
                                     kind == "event" -> context.commonsApp.api.post("/api/v1/communities/$communityId/events", JSONObject().put("title", value).put("place", "").put("body", value).put("startsAt", System.currentTimeMillis() + 86_400_000))
                                     kind.startsWith("forward:") -> context.commonsApp.api.post("/api/v1/messages/${kind.removePrefix("forward:")}", JSONObject().put("action", "forward").put("roomId", value))
                                 }
@@ -938,8 +933,8 @@ private fun Settings(nav: NavHostController) {
                 Text((if (on) "✓ " else "○ ") + context.tr(label), modifier = Modifier.clickable { patch(JSONObject().put(key, !on)) }, fontFamily = commonsSans())
             }
         }
-        listOf("zh-Hant", "en", "ja", "zh-Hans", "ko").forEach { loc ->
-            Text(loc, modifier = Modifier.clickable {
+        listOf("zh-Hant" to "settings.langZhHant", "en" to "settings.langEn", "ja" to "settings.langJa", "zh-Hans" to "settings.langZhHans", "ko" to "settings.langKo").forEach { (loc, label) ->
+            Text(context.tr(label), modifier = Modifier.clickable {
                 context.commonsApp.api.locale = loc
                 patch(JSONObject().put("locale", loc))
             }, fontFamily = commonsSans())
@@ -1021,8 +1016,8 @@ private fun Admin(nav: NavHostController) {
         Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
         Text(context.tr("admin.title"), fontSize = 28.sp)
         Row {
-            Text("commons", modifier = Modifier.clickable { realm = "commons" }.padding(8.dp))
-            Text("splinklez", modifier = Modifier.clickable { realm = "splinklez" }.padding(8.dp))
+            Text(context.tr("splash.word"), modifier = Modifier.clickable { realm = "commons" }.padding(8.dp))
+            Text(context.tr("realm.splinklez"), modifier = Modifier.clickable { realm = "splinklez" }.padding(8.dp))
         }
         rows.forEach { row ->
             Text(row.optString("name"))

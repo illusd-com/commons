@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -187,7 +188,10 @@ fun InkButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Comp
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        CompositionLocalProvider(LocalContentColor provides palette.onInk) { content() }
+        CompositionLocalProvider(
+            LocalContentColor provides palette.onInk,
+            LocalTextStyle provides LocalTextStyle.current.copy(color = palette.onInk),
+        ) { content() }
     }
 }
 
@@ -258,8 +262,9 @@ fun GlassTabBar(labels: List<String>, index: Int, onSelect: (Int) -> Unit, modif
 @Composable
 fun EntryMark(modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
+    val context = LocalContext.current
     Text(
-        "Commons",
+        context.tr("splash.word"),
         modifier = modifier,
         fontFamily = LocalSans.current,
         fontWeight = FontWeight.SemiBold,

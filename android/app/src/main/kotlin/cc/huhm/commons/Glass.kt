@@ -41,6 +41,19 @@ half4 main(float2 xy) {
 """
 
 @Composable
+fun commonsGlassFill(): Brush {
+    val dark = LocalPalette.current.dark
+    return if (dark) {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.07f)))
+    } else {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.40f)))
+    }
+}
+
+@Composable
+fun commonsGlassEdge(): Color = if (LocalPalette.current.dark) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.85f)
+
+@Composable
 fun LiquidGlass(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(999.dp)
     val dark = LocalPalette.current.dark

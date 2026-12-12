@@ -3,14 +3,17 @@ package cc.huhm.commons
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.os.Build
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,8 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,16 +43,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import org.json.JSONObject
+import java.text.DateFormat
+import java.util.Date
 import kotlin.math.abs
 
 @Composable
@@ -59,6 +70,7 @@ fun MessageBubble(
     mediaUrl: (String) -> String?,
     onOpen: (String) -> Unit,
     onSpeed: (Float) -> Unit,
+    shape: Shape = RoundedCornerShape(20.dp),
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -73,19 +85,31 @@ fun MessageBubble(
         if (sticker.isNotBlank()) {
             val src = stickerSrc(sticker)
             if (src != null) {
-                AsyncImage(src, contentDescription = context.tr("chats.sticker"), modifier = Modifier.size(96.dp))
+                AsyncImage(src, contentDescription = context.tr("chats.sticker"), modifier = Modifier.size(128.dp))
             }
             return@Column
         }
         if (kind == "image") {
-            msg.mediaIds().forEach { id ->
-                val url = mediaUrl(id) ?: return@forEach
-                AsyncImage(
-                    url,
-                    contentDescription = context.tr("chats.photo"),
-                    modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)).clickable { onOpen(url) },
-                    contentScale = ContentScale.Crop,
-                )
+            val urls = msg.mediaIds().mapNotNull { id -> mediaUrl(id) }
+            Box(Modifier.fillMaxWidth().clip(shape)) {
+                Column {
+                    urls.forEach { url ->
+                        AsyncImage(
+                            url,
+                            contentDescription = context.tr("chats.photo"),
+                            modifier = Modifier.fillMaxWidth().height(200.dp).clickable { onOpen(url) },
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                }
+                if (urls.isNotEmpty()) {
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).padding(8.dp).size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.38f)).clickable { onOpen(urls.first()) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(painterResource(R.drawable.ic_search), contentDescription = context.tr("chat.zoom"), tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
+                }
             }
             return@Column
         }
@@ -105,7 +129,8 @@ private fun VoiceBubble(url: String?, msg: JSONObject, ink: Color, speed: Float,
     val context = LocalContext.current
     var playing by remember(url) { mutableStateOf(false) }
     var position by remember(url) { mutableIntStateOf(0) }
-    var duration by remember(url) { mutableIntStateOf(1) }
+    val metaMs = msg.optJSONObject("meta")?.optInt("durationMs") ?: 0
+    var duration by remember(url) { mutableIntStateOf(metaMs) }
     val player = remember(url) { MediaPlayer() }
     DisposableEffect(url) {
         onDispose {
@@ -116,19 +141,20 @@ private fun VoiceBubble(url: String?, msg: JSONObject, ink: Color, speed: Float,
     LaunchedEffect(playing, url) {
         while (playing) {
             position = player.currentPosition
-            duration = player.duration.coerceAtLeast(1)
+            val length = player.duration
+            if (length > 0) duration = length
             delay(80)
         }
     }
     val bars = waveform(msg)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val speedName = context.tr("chat.speed")
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                if (playing) "II" else "▶",
+                if (playing) "❚❚" else "▶",
                 color = ink,
                 fontFamily = commonsSans(),
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable {
+                modifier = Modifier.semantics { contentDescription = context.tr("chats.voice") }.clickable {
                     if (url.isNullOrBlank()) return@clickable
                     if (playing) {
                         player.pause()
@@ -141,6 +167,7 @@ private fun VoiceBubble(url: String?, msg: JSONObject, ink: Color, speed: Float,
                         player.reset()
                         player.setDataSource(url)
                         player.setOnPreparedListener {
+                            duration = it.duration.coerceAtLeast(0)
                             applySpeed(player, speed)
                             player.start()
                             playing = true
@@ -151,25 +178,38 @@ private fun VoiceBubble(url: String?, msg: JSONObject, ink: Color, speed: Float,
                 },
             )
             Row(Modifier.weight(1f).height(28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                val progress = position.toFloat() / duration
+                val progress = if (duration > 0) position.toFloat() / duration else 0f
                 bars.forEachIndexed { index, height ->
                     val on = index.toFloat() / bars.size <= progress
                     Box(
-                        Modifier.width(3.dp).height((8 + height * 18).dp).clip(RoundedCornerShape(2.dp)).background(ink.copy(alpha = if (on) 1f else 0.35f)),
+                        Modifier.width(3.dp).height((8 + height * 18).dp).clip(RoundedCornerShape(2.dp)).background(ink.copy(alpha = if (on) 1f else 0.28f)),
                     )
                 }
             }
-            Text(speedLabel(speed), color = ink, fontSize = 12.sp, fontFamily = commonsSans(), modifier = Modifier.clickable {
-                val next = when (speed) {
-                    1f -> 1.5f
-                    1.5f -> 2f
-                    else -> 1f
-                }
-                onSpeed(next)
-                if (playing) applySpeed(player, next)
-            })
-        }
-        Text("${fmt(position)} / ${fmt(duration)} · ${context.tr("chat.speed")}", color = ink.copy(alpha = 0.7f), fontSize = 11.sp, fontFamily = commonsSans())
+            val shown = if (playing && position > 0) position else duration
+            if (shown > 0) {
+                Text(fmt(shown), color = ink, fontSize = 12.sp, fontFamily = commonsSans())
+            }
+            Text(
+                speedLabel(speed),
+                color = ink,
+                fontSize = 11.sp,
+                fontFamily = commonsSans(),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(ink.copy(alpha = 0.14f))
+                    .semantics { contentDescription = speedName }
+                    .clickable {
+                        val next = when (speed) {
+                            1f -> 1.5f
+                            1.5f -> 2f
+                            else -> 1f
+                        }
+                        onSpeed(next)
+                        if (playing) applySpeed(player, next)
+                    }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
     }
 }
 
@@ -197,6 +237,81 @@ private fun speedLabel(speed: Float) = when (speed) {
     1.5f -> "1.5x"
     2f -> "2x"
     else -> "1x"
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ChatEntry(
+    msg: JSONObject,
+    mine: Boolean,
+    start: Boolean,
+    end: Boolean,
+    speed: Float,
+    stickerSrc: (String) -> String?,
+    mediaUrl: (String) -> String?,
+    onOpen: (String) -> Unit,
+    onSpeed: (Float) -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val sender = msg.optJSONObject("sender")?.optString("displayName").orEmpty()
+    val sticker = msg.optJSONObject("meta")?.optString("stickerId").orEmpty().isNotBlank() || msg.optString("kind") == "sticker"
+    val image = !sticker && msg.optString("kind") == "image" && msg.optString("state") != "recalled"
+    val voice = !sticker && msg.optString("kind") == "voice" && msg.optString("state") != "recalled"
+    val shape = if (mine) {
+        RoundedCornerShape(topStart = 20.dp, topEnd = if (start) 20.dp else 8.dp, bottomEnd = if (end) 6.dp else 8.dp, bottomStart = 20.dp)
+    } else {
+        RoundedCornerShape(topStart = if (start) 20.dp else 8.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = if (end) 6.dp else 8.dp)
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = if (start) 10.dp else 2.dp),
+        horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+    ) {
+        if (!mine && start && sender.isNotBlank()) {
+            Text(sender, color = LocalPalette.current.mute, fontSize = 12.sp, fontFamily = commonsSans(), modifier = Modifier.padding(start = 36.dp, bottom = 4.dp))
+        }
+        Row(
+            Modifier.then(if (sticker) Modifier else Modifier.fillMaxWidth(0.78f)),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!mine) {
+                if (end && sender.isNotBlank()) {
+                    Box(Modifier.size(28.dp).clip(CircleShape).background(avatarTone(sender)), contentAlignment = Alignment.Center) {
+                        Text(sender.take(1), color = Color.White, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+                } else {
+                    Spacer(Modifier.size(28.dp))
+                }
+            }
+            val chrome = when {
+                sticker -> Modifier.combinedClickable(onClick = {}, onLongClick = onLongClick)
+                image -> Modifier.weight(1f).combinedClickable(onClick = {}, onLongClick = onLongClick)
+                voice -> Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(if (mine) commonsInk() else commonsSurface()).combinedClickable(onClick = {}, onLongClick = onLongClick).padding(horizontal = 12.dp, vertical = 8.dp)
+                else -> Modifier.weight(1f).background(if (mine) commonsInk() else commonsSurface(), shape).combinedClickable(onClick = {}, onLongClick = onLongClick).padding(horizontal = 14.dp, vertical = 10.dp)
+            }
+            MessageBubble(
+                msg,
+                mine,
+                speed,
+                stickerSrc,
+                mediaUrl,
+                onOpen,
+                onSpeed,
+                shape,
+                chrome,
+            )
+        }
+        val created = msg.optLong("createdAt")
+        if (end && created > 0) {
+            Text(
+                DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(created)),
+                color = LocalPalette.current.mute,
+                fontSize = 11.sp,
+                fontFamily = commonsSans(),
+                modifier = Modifier.padding(start = if (mine) 8.dp else 36.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
+            )
+        }
+    }
 }
 
 @Composable
