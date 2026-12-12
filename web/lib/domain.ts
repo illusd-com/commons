@@ -766,7 +766,7 @@ async function messageJson(bag: Bag, row: Row, staffView: boolean) {
   const recalled = state === 'recalled';
   const hidden = state === 'hidden' && !staffView;
   const reactions = await q<Row>(bag.db, `SELECT emoji, identity_id FROM reactions WHERE realm = ? AND message_id = ?`, [bag.actor.realm, s(row.id)]);
-  const atts = await q<Row>(bag.db, `SELECT media_id, position FROM attachments WHERE realm = ? AND message_id = ? ORDER BY position`, [
+  const atts = await q<Row>(bag.db, `SELECT a.media_id, a.position, m.duration_ms FROM attachments a LEFT JOIN media m ON m.realm = a.realm AND m.id = a.media_id WHERE a.realm = ? AND a.message_id = ? ORDER BY a.position`, [
     bag.actor.realm,
     s(row.id),
   ]);
@@ -800,7 +800,7 @@ async function messageJson(bag: Bag, row: Row, staffView: boolean) {
             const mediaId = s(a.media_id);
             const exp = bag.now + 5 * 60 * 1000;
             const sig = await signMedia(bag.env.AUTH_SECRET, mediaId, exp);
-            return { mediaId, position: n(a.position), url: `/api/v1/media/${mediaId}/file?exp=${exp}&sig=${sig}` };
+            return { mediaId, position: n(a.position), durationMs: a.duration_ms ? n(a.duration_ms) : null, url: `/api/v1/media/${mediaId}/file?exp=${exp}&sig=${sig}` };
           }),
         ),
   };
@@ -1125,6 +1125,13 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
     if (preview) meta.preview = preview;
   }
   const mediaIds = Array.isArray(body.mediaIds) ? body.mediaIds.map(String).slice(0, 10) : [];
+  if (kind === 'voice' && mediaIds[0]) {
+    const media = await one<Row>(bag.db, `SELECT duration_ms, waveform FROM media WHERE realm = ? AND id = ?`, [bag.actor.realm, mediaIds[0]]);
+    if (media?.duration_ms) meta.durationMs = n(media.duration_ms);
+    if (media?.waveform) {
+      try { meta.waveform = JSON.parse(s(media.waveform)); } catch { /* keep the message without a waveform */ }
+    }
+  }
   const replyTo = typeof body.replyTo === 'string' ? body.replyTo : null;
   let threadRoot: string | null = null;
   if (replyTo) {
@@ -1987,10 +1994,11 @@ export async function storeUpload(bag: Bag, id: string, bytes: Uint8Array) {
 export async function completeUpload(bag: Bag, id: string, body: Row) {
   const row = await one<Row>(bag.db, `SELECT * FROM media WHERE realm = ? AND id = ?`, [bag.actor.realm, id]);
   if (!row || s(row.owner_id) !== bag.actor.identityId) throw new HttpError(404, 'notFound');
-  if (Array.isArray(body.waveform)) {
-    await run(bag.db, `UPDATE media SET waveform = ?, duration_ms = ? WHERE realm = ? AND id = ?`, [
-      JSON.stringify(body.waveform.slice(0, 80)),
-      typeof body.durationMs === 'number' ? Math.min(60000, body.durationMs) : null,
+  const durationMs = typeof body.durationMs === 'number' ? Math.min(60000, Math.max(0, body.durationMs)) : null;
+  if (Array.isArray(body.waveform) || durationMs !== null) {
+    await run(bag.db, `UPDATE media SET waveform = COALESCE(?, waveform), duration_ms = COALESCE(?, duration_ms) WHERE realm = ? AND id = ?`, [
+      Array.isArray(body.waveform) ? JSON.stringify(body.waveform.slice(0, 80)) : null,
+      durationMs,
       bag.actor.realm,
       id,
     ]);

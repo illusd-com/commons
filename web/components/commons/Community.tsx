@@ -37,7 +37,7 @@ export function Community({ id }: { id: string }) {
   if (!data) return <div className="app-scroll"><IconLink href="/communities" label={t('common.back')}><Icon name="back" /></IconLink><div className="skel" /></div>;
   const joined = data.membership?.status === 'active';
   return (
-    <div className="app-scroll" style={{ paddingBottom: 32 }}>
+    <div className="app-scroll">
       <IconLink href="/communities" label={t('common.back')}><Icon name="back" /></IconLink>
       <h1 style={{ marginTop: 12 }}>{data.community.name}</h1>
       <p className="muted">{data.community.description}</p>

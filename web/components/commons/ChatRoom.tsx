@@ -18,9 +18,66 @@ type Msg = {
   createdAt: number;
   editedAt: number | null;
   reactions: { emoji: string; identityId: string }[];
-  attachments: { mediaId: string; url?: string }[];
-  meta: { stickerId?: string; preview?: { title?: string; url?: string }; waveform?: number[] } | null;
+  attachments: { mediaId: string; url?: string; durationMs?: number | null }[];
+  meta: { stickerId?: string; preview?: { title?: string; url?: string }; waveform?: number[]; durationMs?: number } | null;
 };
+
+function clock(seconds: number) {
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function VoiceNote({ src, durationMs, rate, label }: { src: string; durationMs?: number | null; rate: number; label: string }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [decoded, setDecoded] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const stored = durationMs && durationMs > 0 ? durationMs / 1000 : 0;
+  const total = stored || (Number.isFinite(decoded) && decoded > 0 && decoded !== Infinity ? decoded : 0);
+  useEffect(() => {
+    if (audio.current) audio.current.playbackRate = rate;
+  }, [rate]);
+  useEffect(() => {
+    if (!playing) return;
+    let frame = 0;
+    const tick = () => {
+      const node = audio.current;
+      if (node) setElapsed(node.currentTime);
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing]);
+  return (
+    <div className="voice-note">
+      <button
+        type="button"
+        aria-label={label}
+        onClick={() => {
+          const node = audio.current;
+          if (!node) return;
+          if (node.paused) {
+            node.playbackRate = rate;
+            void node.play();
+          } else node.pause();
+        }}
+      >
+        {playing ? '❚❚' : '▶'}
+      </button>
+      <span>{clock(elapsed)} / {clock(total)}</span>
+      <audio
+        ref={audio}
+        src={src}
+        preload="metadata"
+        onLoadedMetadata={(e) => setDecoded(e.currentTarget.duration)}
+        onTimeUpdate={(e) => setElapsed(e.currentTarget.currentTime)}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => { setPlaying(false); setElapsed(0); }}
+      />
+    </div>
+  );
+}
 
 const QUICK = ['👍', '❤️', '😂'];
 
@@ -170,14 +227,17 @@ export function ChatRoom({ id }: { id: string }) {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const recoder = new MediaRecorder(stream);
     const chunks: Blob[] = [];
-    recoder.ondataavailable = (ev) => chunks.push(ev.data);
+    const started = performance.now();
+    recoder.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
     recoder.onstop = async () => {
       setRecording(false);
+      rec.current = null;
       stream.getTracks().forEach((track) => track.stop());
+      const durationMs = Math.min(60000, Math.max(1, Math.round(performance.now() - started)));
       const blob = new Blob(chunks, { type: recoder.mimeType || 'audio/webm' });
       const created = await api<{ mediaId: string; uploadUrl: string }>('/api/v1/media/uploads', { method: 'POST', body: JSON.stringify({ kind: 'voice', mime: blob.type, size: blob.size }) });
       await fetch(created.uploadUrl, { method: 'PUT', body: blob, headers: { 'content-type': blob.type } });
-      await api(`/api/v1/media/${created.mediaId}/complete`, { method: 'POST', body: JSON.stringify({ durationMs: 1000, waveform: [0.2, 0.5, 0.8, 0.4] }) });
+      await api(`/api/v1/media/${created.mediaId}/complete`, { method: 'POST', body: JSON.stringify({ durationMs, waveform: [0.2, 0.5, 0.8, 0.4] }) });
       await send({ kind: 'voice', mediaIds: [created.mediaId], body: '' });
     };
     rec.current = recoder;
@@ -255,7 +315,7 @@ export function ChatRoom({ id }: { id: string }) {
               >
                 {!mine && start ? <div className="sender">{m.sender?.displayName}</div> : null}
                 <div
-                  className={`bubble ${m.kind === 'sticker' ? 'sticker' : ''} ${m.kind === 'voice' ? 'voice' : ''}`}
+                  className={`bubble ${m.kind === 'sticker' ? 'sticker' : ''} ${m.kind === 'voice' ? 'voice' : ''} ${m.kind === 'image' ? 'photo' : ''}`}
                   onContextMenu={(e) => { e.preventDefault(); setMenu(m); }}
                 >
                   {m.replyTo ? <div className="faint">{t('chat.reply')}</div> : null}
@@ -264,7 +324,7 @@ export function ChatRoom({ id }: { id: string }) {
                   {m.meta?.preview?.title ? <a href={m.meta.preview.url}>{m.meta.preview.title}</a> : null}
                   {m.meta?.stickerId ? <img alt={m.meta.stickerId} src={stickers.find((s) => s.id === m.meta?.stickerId)?.src || ''} width={96} height={96} /> : null}
                   {m.attachments.map((a) => <button key={a.mediaId} className="shot" onClick={() => a.url && setViewer(a.url)}><img alt="" src={a.url || ''} /></button>)}
-                  {m.kind === 'voice' ? <audio controls src={m.attachments[0]?.url || ''} onPlay={(e) => { (e.target as HTMLAudioElement).playbackRate = speed; }} /> : null}
+                  {m.kind === 'voice' && m.attachments[0]?.url ? <VoiceNote src={m.attachments[0].url} durationMs={m.meta?.durationMs || m.attachments[0].durationMs} rate={speed} label={t('chats.voice')} /> : null}
                 </div>
                 <div className="under">
                   {end ? <time dateTime={new Date(m.createdAt).toISOString()}>{m.editedAt ? `${t('chat.edited')} ` : ''}{time}</time> : null}

@@ -160,6 +160,10 @@ test('admin routes require a recent step-up', async () => {
   const token = ((await step.json()) as { accessToken: string }).accessToken;
   const allowed = await app.handle(auth(token, 'GET', '/api/v1/admin?scope=reports'));
   assert.equal(allowed.status, 200);
+  const opened = (await allowed.json()) as { reports: unknown[] };
+  assert.ok(Array.isArray(opened.reports));
+  const stale = await app.handle(auth(admin.token, 'GET', '/api/v1/admin?scope=reports'));
+  assert.equal(stale.status, 401);
 });
 
 test('uploads reject a mismatched type and a missing signature', async () => {
@@ -306,7 +310,10 @@ test('photo and voice messages load through a signed url', async () => {
   assert.equal(voiceMsg.status, 200, await voiceMsg.clone().text());
 
   const listed = await app.handle(auth(a.token, 'GET', `/api/v1/rooms/${ids.roomId}/messages`));
-  const messages = ((await listed.json()) as { messages: { kind: string; attachments: { url: string }[] }[] }).messages;
+  const messages = ((await listed.json()) as { messages: { kind: string; meta: { durationMs?: number } | null; attachments: { url: string; durationMs?: number | null }[] }[] }).messages;
+  const voiceMessage = messages.find((item) => item.kind === 'voice');
+  assert.equal(voiceMessage?.meta?.durationMs, 12000);
+  assert.equal(voiceMessage?.attachments[0]?.durationMs, 12000);
   for (const kind of ['image', 'voice']) {
     const message = messages.find((item) => item.kind === kind);
     const url = message?.attachments[0]?.url || '';

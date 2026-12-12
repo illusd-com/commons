@@ -97,7 +97,7 @@ fun MessageBubble(
                         AsyncImage(
                             url,
                             contentDescription = context.tr("chats.photo"),
-                            modifier = Modifier.fillMaxWidth().height(200.dp).clickable { onOpen(url) },
+                            modifier = Modifier.fillMaxWidth().height(200.dp).clip(shape).clickable { onOpen(url) },
                             contentScale = ContentScale.Crop,
                         )
                     }
@@ -285,7 +285,7 @@ fun ChatEntry(
             }
             val chrome = when {
                 sticker -> Modifier.combinedClickable(onClick = {}, onLongClick = onLongClick)
-                image -> Modifier.weight(1f).combinedClickable(onClick = {}, onLongClick = onLongClick)
+                image -> Modifier.weight(1f).clip(shape).combinedClickable(onClick = {}, onLongClick = onLongClick)
                 voice -> Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(if (mine) commonsInk() else commonsSurface()).combinedClickable(onClick = {}, onLongClick = onLongClick).padding(horizontal = 12.dp, vertical = 8.dp)
                 else -> Modifier.weight(1f).background(if (mine) commonsInk() else commonsSurface(), shape).combinedClickable(onClick = {}, onLongClick = onLongClick).padding(horizontal = 14.dp, vertical = 10.dp)
             }
