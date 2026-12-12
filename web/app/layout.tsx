@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
+import Script from 'next/script';
 import { cookies, headers } from 'next/headers';
 import { localeFromHeader, normalizeLocale, type Locale } from '@/lib/i18n';
+import { InstallPrompt } from '@/components/commons/InstallPrompt';
 import { RegisterSW } from '@/components/commons/RegisterSW';
 import './globals.css';
 
@@ -77,7 +79,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: '#f3f0ea',
+  themeColor: '#F2F0EB',
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
@@ -93,15 +95,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       suppressHydrationWarning
     >
       <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html:
-              "try{var t=localStorage.getItem('commons-theme')||'system';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';document.documentElement.dataset.themeChoice=t;}catch(e){}",
-          }}
-        />
+        <Script src="/theme-boot.js" strategy="beforeInteractive" />
       </head>
       <body>
         <RegisterSW />
+        <InstallPrompt />
         {children}
       </body>
     </html>

@@ -11,6 +11,8 @@
   <string name="common_send">보내기</string>
   <string name="common_search">검색</string>
   <string name="common_back">뒤로</string>
+  <string name="common_more">더보기</string>
+  <string name="chat_attach">첨부</string>
   <string name="common_close">닫기</string>
   <string name="common_done">완료</string>
   <string name="common_error">문제가 생겼습니다</string>
@@ -22,19 +24,8 @@
   <string name="common_next">다음</string>
   <string name="common_skip">건너뛰기</string>
   <string name="common_you">나</string>
-  <string name="intro_kicker">Commons</string>
-  <string name="intro_title">피드가 아니라, 사람을 위한 방.</string>
-  <string name="intro_lead">친구, 작은 그룹, 공개 커뮤니티. Splinklez와 같은 Google 계정이고, 프로필은 여기에 남습니다.</string>
-  <string name="intro_fact">다섯 언어. 하나의 신원. Commons와 Splinklez의 내용은 서로 보이지 않습니다.</string>
-  <string name="intro_signIn">Google로 계속</string>
-  <string name="intro_signInHint">로그인이 필요합니다. Google subject를 저장하고, 이메일은 Google이 확인했다고 할 때만 저장합니다.</string>
-  <string name="intro_missingGoogle">이 서버에는 Google 로그인이 아직 설정되지 않았습니다.</string>
-  <string name="intro_slide1Title">한 사람과 이야기</string>
-  <string name="intro_slide1Body">Commons ID, QR 코드, 링크로 추가합니다. 상대가 수락하기 전에는 요청이 기다립니다.</string>
-  <string name="intro_slide2Title">그룹을 남기기</string>
-  <string name="intro_slide2Body">사진, 스티커, 짧은 음성은 대화 안에 남고, 답장과 반응을 달 수 있습니다.</string>
-  <string name="intro_slide3Title">커뮤니티에 들어가기</string>
-  <string name="intro_slide3Body">큰 방에는 이름, 규칙, 투표, 행사가 있습니다. 그곳에서 쓸 별명은 직접 고릅니다.</string>
+  <string name="intro_signIn">Google로 로그인</string>
+  <string name="intro_missingGoogle">지금은 Google로 로그인할 수 없습니다.</string>
   <string name="splash_word">Commons</string>
   <string name="tabs_chats">채팅</string>
   <string name="tabs_friends">친구</string>
@@ -130,6 +121,7 @@
   <string name="communities_announcements">공지</string>
   <string name="communities_polls">투표</string>
   <string name="communities_events">행사</string>
+  <string name="communities_reminder">하루 안에 시작</string>
   <string name="communities_invite">초대 링크</string>
   <string name="communities_nickname">이 커뮤니티에서의 별명</string>
   <string name="communities_slowMode">느린 모드(초)</string>
@@ -173,6 +165,10 @@
   <string name="settings_system">시스템</string>
   <string name="settings_privacy">개인정보</string>
   <string name="settings_whoCanAdd">나를 추가할 수 있는 사람</string>
+  <string name="settings_findById">ID로 나를 찾을 수 있음</string>
+  <string name="settings_findByQr">QR로 나를 찾을 수 있음</string>
+  <string name="settings_findByLink">링크로 나를 찾을 수 있음</string>
+  <string name="settings_secure">민감한 화면을 최근 앱에서 숨기기</string>
   <string name="settings_everyone">모두</string>
   <string name="settings_friendsOfFriends">친구의 친구</string>
   <string name="settings_nobody">아무도</string>
@@ -212,7 +208,7 @@
   <string name="safety_privacyTitle">개인정보</string>
   <string name="safety_guidelinesBody">사람에게 말하세요. 전화번호, 메신저 ID, 도로 주소는 가려집니다. 미성년자는 링크를 올릴 수 없습니다. 괴롭힘, 미성년자가 관련된 성적 내용, 사기는 삭제합니다. 차단, 신고, 나가기가 가능합니다.</string>
   <string name="safety_termsBody">Commons는 여러 곳의 사람을 위한 서비스입니다. Google로 로그인합니다. 같은 Google 계정은 Splinklez의 같은 사람이지만, 프로필, 친구, 메시지는 두 영역을 넘지 않습니다. 설정에서 내보내기와 삭제를 할 수 있습니다. 계정을 지우면 두 영역이 함께 삭제됩니다.</string>
-  <string name="safety_privacyBody">Google subject를 저장합니다. 이메일은 Google이 확인했다고 표시할 때만 저장합니다. 메시지, 미디어, 푸시 토큰은 해당 영역의 데이터베이스와 비공개 저장소에 남습니다. 개인정보를 팔지 않습니다. 미디어 링크는 5분 안에 만료되고 멤버만 열 수 있습니다.</string>
+  <string name="safety_privacyBody">로그인할 때의 계정 식별자를 저장합니다. 이메일은 로그인 서비스가 확인했다고 표시할 때만 저장합니다. 메시지, 미디어, 푸시 토큰은 해당 영역의 데이터베이스와 비공개 저장소에 남습니다. 개인정보를 팔지 않습니다. 미디어 링크는 5분 안에 만료되고 멤버만 열 수 있습니다.</string>
   <string name="error_unauthorized">계속하려면 로그인하세요.</string>
   <string name="error_notFound">찾을 수 없습니다.</string>
   <string name="error_forbidden">할 수 없습니다.</string>
@@ -237,4 +233,20 @@
   <string name="cat_local">지역</string>
   <string name="communities_name">이름</string>
   <string name="communities_description">어떤 곳인지</string>
+
+  <string name="land_kicker">메시지와 커뮤니티</string>
+  <string name="land_tag_before">당신의 사람들이,</string>
+  <string name="land_tag_accent">여기 모입니다.</string>
+
+  <string name="chat_online">온라인</string>
+  <string name="chat_memberCount">멤버 %1$d명</string>
+  <string name="chat_zoom">눌러서 확대</string>
+  <string name="communities_yes">예</string>
+  <string name="communities_no">아니오</string>
+  <string name="realm_splinklez">Splinklez</string>
+  <string name="settings_langZhHant">번체 중국어</string>
+  <string name="settings_langZhHans">간체 중국어</string>
+  <string name="settings_langEn">영어</string>
+  <string name="settings_langJa">일본어</string>
+  <string name="settings_langKo">한국어</string>
 </resources>

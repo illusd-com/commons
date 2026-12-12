@@ -1,12 +1,18 @@
 import {
   clearCookie,
+  clearCsrfCookie,
+  csrfCookie,
   ensureProfile,
   exchangeGoogleCode,
   googleIdentityFromPayload,
   isListedAdmin,
   issueSession,
+  pkceChallenge,
+  randomToken,
+  rotateRefresh,
   sessionCookie,
   sessionIdentity,
+  stepUpSession,
   upsertIdentity,
   verifyAssertion,
   verifyGoogleIdToken,
@@ -42,6 +48,7 @@ import {
   listCommunities,
   listEvents,
   listFriends,
+  listCommunityReports,
   listMembers,
   listMessages,
   listPolls,
@@ -84,14 +91,27 @@ import {
   type Bag,
 } from './domain';
 import { localeFromHeader, normalizeLocale, t } from './i18n';
+import { rateLimit } from './safety';
 import { HttpError, type Actor, type AppDeps, type Env, type Realm } from './types';
+import { parseBody } from './validate';
 
 const NO_STORE = { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8' };
 
-function json(data: unknown, status = 200, extra?: Record<string, string>) {
+function json(data: unknown, status = 200, extra?: Record<string, string | string[]>) {
   const headers = new Headers(NO_STORE);
-  if (extra) for (const [k, v] of Object.entries(extra)) headers.append(k, v);
+  if (extra) {
+    for (const [k, v] of Object.entries(extra)) {
+      if (Array.isArray(v)) for (const item of v) headers.append(k, item);
+      else headers.append(k, v);
+    }
+  }
   return new Response(JSON.stringify(data), { status, headers });
+}
+
+function authCookies(req: Request, access: string, csrf: string, platform = 'web'): string[] {
+  const https = secure(req);
+  const maxAge = platform === 'android' ? 15 * 60 : 14 * 86400;
+  return [sessionCookie(access, https, maxAge), csrfCookie(csrf, https, maxAge)];
 }
 
 function fail(locale: string, status: number, code: string) {
@@ -102,19 +122,35 @@ function secure(req: Request): boolean {
   return new URL(req.url).protocol === 'https:';
 }
 
+function readCookie(req: Request, name: string): string | null {
+  const raw = req.headers.get('cookie') || '';
+  const match = raw.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 function csrfOk(req: Request): boolean {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
   if ((req.headers.get('authorization') || '').startsWith('Bearer ')) return true;
   const origin = req.headers.get('origin');
-  if (!origin) {
+  if (origin) {
+    try {
+      if (new URL(origin).host !== new URL(req.url).host) return false;
+    } catch {
+      return false;
+    }
+  } else {
     const site = req.headers.get('sec-fetch-site');
-    return !site || site === 'same-origin' || site === 'none';
+    if (site && site !== 'same-origin' && site !== 'none') return false;
   }
-  try {
-    return new URL(origin).host === new URL(req.url).host;
-  } catch {
-    return false;
-  }
+  if (!readCookie(req, 'commons_session')) return true;
+  const csrf = readCookie(req, 'commons_csrf');
+  const header = req.headers.get('x-csrf-token');
+  return !!csrf && csrf === header;
+}
+
+function clientIp(req: Request): string {
+  const forwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  return (forwarded || 'local').slice(0, 80);
 }
 
 function bearer(req: Request): string | null {
@@ -123,9 +159,7 @@ function bearer(req: Request): string | null {
 }
 
 function cookieToken(req: Request): string | null {
-  const raw = req.headers.get('cookie') || '';
-  const match = raw.match(/(?:^|;\s*)commons_session=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
+  return readCookie(req, 'commons_session');
 }
 
 export function createApp(deps: AppDeps) {
@@ -169,6 +203,7 @@ export function createApp(deps: AppDeps) {
       admin: isListedAdmin(deps.env, ident.email, ident.email_verified),
       system: false,
       sessionId: session.sessionId,
+      stepUpAt: session.stepUpAt,
     };
   }
 
@@ -194,8 +229,22 @@ export function createApp(deps: AppDeps) {
           return finishGoogle(req, deps, fetchImpl, now);
         }
         if (parts[0] === 'auth' && parts[1] === 'google' && req.method === 'POST' && !internal) {
-          const body = await readJson(req);
+          await rateLimit(deps.db, 'commons', `auth:${clientIp(req)}`, 30, 3600000, now);
+          const body = parseBody('POST', parts, await readJson(req));
           return json(await androidGoogle(deps, fetchImpl, body, now, req), 200);
+        }
+        if (parts[0] === 'auth' && parts[1] === 'refresh' && req.method === 'POST' && !internal) {
+          await rateLimit(deps.db, 'commons', `auth:${clientIp(req)}`, 30, 3600000, now);
+          const body = parseBody('POST', parts, await readJson(req));
+          const issued = await rotateRefresh(deps.db, String(body.refreshToken ?? ''), now);
+          const payload = {
+            token: issued.accessToken,
+            accessToken: issued.accessToken,
+            refreshToken: issued.refreshToken,
+            expiresIn: Math.max(1, Math.floor((issued.accessExpiresAt - now) / 1000)),
+            tokenType: 'Bearer',
+          };
+          return json(payload, 200, { 'set-cookie': authCookies(req, issued.accessToken, issued.csrf, 'android') });
         }
 
         let actor: Actor | null = null;
@@ -238,20 +287,28 @@ export function createApp(deps: AppDeps) {
           : await one<{ locale: string }>(deps.db, `SELECT locale FROM profiles WHERE realm = ? AND identity_id = ?`, [actor.realm, actor.identityId]);
         const locale = prof?.locale ? normalizeLocale(prof.locale) : localeGuess;
         if (!actor.system) await touchSeen(deps.db, actor.realm, actor.identityId, now);
+        if (actor.sessionId) {
+          await run(deps.db, `UPDATE sessions SET last_seen_at = ? WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)`, [
+            now,
+            actor.sessionId,
+            now - 60000,
+          ]);
+        }
         const bag = await bagFor(actor, req);
 
         if (parts[0] === 'media' && parts[2] === 'file' && req.method === 'GET') {
           const exp = Number(url.searchParams.get('exp') || 0);
           const sig = url.searchParams.get('sig') || '';
-          if (sig && (exp < now || !(await verifyMediaSig(deps.env.AUTH_SECRET, parts[1], exp, sig)))) return fail(locale, 401, 'unauthorized');
+          if (!sig || exp < now || !(await verifyMediaSig(deps.env.AUTH_SECRET, parts[1], exp, sig))) return fail(locale, 401, 'unauthorized');
           const file = await readMediaBytes(bag, parts[1]);
-          return new Response(Buffer.from(file.bytes), { headers: { 'content-type': file.mime, 'cache-control': 'private, max-age=60' } });
+          return new Response(Buffer.from(file.bytes), {
+            headers: { 'content-type': file.mime, 'cache-control': 'private, max-age=60', 'x-content-type-options': 'nosniff' },
+          });
         }
         if (parts[0] === 'media' && parts[2] === 'content' && req.method === 'PUT') {
           const exp = Number(url.searchParams.get('exp') || 0);
           const sig = url.searchParams.get('sig') || '';
-          const authed = bearer(req) || cookieToken(req);
-          if (!authed && (exp < now || !(await verifyMediaSig(deps.env.AUTH_SECRET, parts[1], exp, sig)))) return fail(locale, 401, 'unauthorized');
+          if (!sig || exp < now || !(await verifyMediaSig(deps.env.AUTH_SECRET, parts[1], exp, sig))) return fail(locale, 401, 'unauthorized');
           const bytes = new Uint8Array(await req.arrayBuffer());
           return json(await storeUpload(bag, parts[1], bytes));
         }
@@ -259,10 +316,25 @@ export function createApp(deps: AppDeps) {
           return sse(bag, Number(req.headers.get('last-event-id') || url.searchParams.get('after') || 0));
         }
 
-        const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJson(req);
+        if (parts[0] === 'auth' && parts[1] === 'step-up' && req.method === 'POST' && actor.sessionId) {
+          const stepped = await stepUpSession(deps.db, actor.sessionId, now);
+          return json(
+            {
+              token: stepped.accessToken,
+              accessToken: stepped.accessToken,
+              expiresIn: Math.max(1, Math.floor((stepped.accessExpiresAt - now) / 1000)),
+              tokenType: 'Bearer',
+            },
+            200,
+            { 'set-cookie': authCookies(req, stepped.accessToken, stepped.csrf, stepped.platform) },
+          );
+        }
+
+        const rawBody = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJson(req);
+        const body = parseBody(req.method, parts, rawBody);
         const data = await dispatch(bag, req.method, parts, url, body);
-        if (parts[0] === 'auth' && parts[1] === 'logout') {
-          return json(data, 200, { 'set-cookie': clearCookie(secure(req)) });
+        if (parts[0] === 'auth' && (parts[1] === 'logout' || parts[1] === 'logout-all')) {
+          return json(data, 200, { 'set-cookie': [clearCookie(secure(req)), clearCsrfCookie(secure(req))] });
         }
         return json(data);
       } catch (err) {
@@ -285,21 +357,30 @@ async function readJson(req: Request): Promise<Record<string, unknown>> {
   }
 }
 
-function startGoogle(req: Request, env: Env): Response {
+async function startGoogle(req: Request, env: Env): Promise<Response> {
   if (!env.GOOGLE_CLIENT_ID) throw new HttpError(500, 'generic');
   const url = new URL(req.url);
   const redirect = `${url.origin}/api/v1/auth/callback/google`;
-  const state = crypto.randomUUID();
+  const state = randomToken(16);
+  const nonce = randomToken(16);
+  const verifier = randomToken(32);
   const next = url.searchParams.get('next') || '/chats';
+  if (!next.startsWith('/') || next.startsWith('//')) throw new HttpError(400, 'invalid');
   const auth = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   auth.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
   auth.searchParams.set('redirect_uri', redirect);
   auth.searchParams.set('response_type', 'code');
   auth.searchParams.set('scope', 'openid email profile');
   auth.searchParams.set('state', state);
+  auth.searchParams.set('nonce', nonce);
+  auth.searchParams.set('code_challenge', await pkceChallenge(verifier));
+  auth.searchParams.set('code_challenge_method', 'S256');
   auth.searchParams.set('prompt', 'select_account');
   const headers = new Headers({ location: auth.toString(), 'cache-control': 'no-store' });
-  headers.append('set-cookie', `commons_oauth=${state}.${encodeURIComponent(next)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secure(req) ? '; Secure' : ''}`);
+  headers.append(
+    'set-cookie',
+    `commons_oauth=${state}.${nonce}.${verifier}.${encodeURIComponent(next)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secure(req) ? '; Secure' : ''}`,
+  );
   return new Response(null, { status: 302, headers });
 }
 
@@ -309,26 +390,28 @@ async function finishGoogle(req: Request, deps: AppDeps, fetchImpl: typeof fetch
   const state = url.searchParams.get('state') || '';
   const cookie = (req.headers.get('cookie') || '').match(/(?:^|;\s*)commons_oauth=([^;]+)/);
   const raw = cookie ? decodeURIComponent(cookie[1]) : '';
-  const [saved, nextEnc] = raw.split('.');
-  if (!code || !state || state !== saved) throw new HttpError(401, 'unauthorized');
+  const [saved, nonce, verifier, nextEnc] = raw.split('.');
+  if (!code || !state || !nonce || !verifier || state !== saved) throw new HttpError(401, 'unauthorized');
   if (!deps.env.GOOGLE_CLIENT_ID || !deps.env.GOOGLE_CLIENT_SECRET) throw new HttpError(500, 'generic');
   const idToken = await exchangeGoogleCode({
     code,
     clientId: deps.env.GOOGLE_CLIENT_ID,
     clientSecret: deps.env.GOOGLE_CLIENT_SECRET,
     redirectUri: `${url.origin}/api/v1/auth/callback/google`,
+    codeVerifier: verifier,
     fetchImpl,
   });
   const payload = await verifyGoogleIdToken(idToken, deps.env.GOOGLE_CLIENT_ID);
+  if (payload.nonce !== nonce) throw new HttpError(401, 'unauthorized');
   const google = googleIdentityFromPayload(payload);
   const ident = await upsertIdentity(deps.db, google, now);
   if (ident.suspended) throw new HttpError(403, 'forbidden');
   await ensureProfile(deps.db, 'commons', ident.id, google.name, localeFromHeader(req.headers.get('accept-language')), now);
-  const token = await issueSession(deps.db, ident.id, 'web', req.headers.get('user-agent') || '', now);
+  const issued = await issueSession(deps.db, ident.id, 'web', req.headers.get('user-agent') || '', now);
   const next = decodeURIComponent(nextEnc || '%2Fchats');
-  const headers = new Headers({ location: next.startsWith('/') ? next : '/chats', 'cache-control': 'no-store' });
-  headers.append('set-cookie', sessionCookie(token, secure(req)));
-  headers.append('set-cookie', `commons_oauth=; Path=/; HttpOnly; Max-Age=0`);
+  const headers = new Headers({ location: next.startsWith('/') && !next.startsWith('//') ? next : '/chats', 'cache-control': 'no-store' });
+  for (const cookie of authCookies(req, issued.accessToken, issued.csrf, 'web')) headers.append('set-cookie', cookie);
+  headers.append('set-cookie', `commons_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
   return new Response(null, { status: 302, headers });
 }
 
@@ -341,12 +424,25 @@ async function androidGoogle(deps: AppDeps, fetchImpl: typeof fetch, body: Recor
   const ident = await upsertIdentity(deps.db, google, now);
   if (ident.suspended) throw new HttpError(403, 'forbidden');
   await ensureProfile(deps.db, 'commons', ident.id, google.name, localeFromHeader(req.headers.get('accept-language')), now);
-  const token = await issueSession(deps.db, ident.id, 'android', req.headers.get('user-agent') || '', now);
-  return { token, tokenType: 'Bearer', identityId: ident.id };
+  const issued = await issueSession(deps.db, ident.id, 'android', req.headers.get('user-agent') || '', now);
+  return {
+    token: issued.accessToken,
+    accessToken: issued.accessToken,
+    refreshToken: issued.refreshToken,
+    expiresIn: Math.max(1, Math.floor((issued.accessExpiresAt - now) / 1000)),
+    tokenType: 'Bearer',
+    identityId: ident.id,
+  };
+}
+
+function requireStepUp(bag: Bag) {
+  if (!bag.actor.sessionId || !bag.actor.admin) return;
+  if (!bag.actor.stepUpAt || bag.now - bag.actor.stepUpAt > 15 * 60 * 1000) throw new HttpError(401, 'reauth');
 }
 
 async function dispatch(bag: Bag, method: string, parts: string[], url: URL, body: Record<string, unknown>): Promise<unknown> {
   const [a, b, c, d] = parts;
+  if ((a === 'admin' || (a === 'moderation' && bag.actor.admin)) && method !== 'OPTIONS') requireStepUp(bag);
   if (a === 'auth' && b === 'logout' && method === 'POST') {
     if (bag.actor.sessionId) await run(bag.db, `UPDATE sessions SET revoked_at = ? WHERE id = ?`, [bag.now, bag.actor.sessionId]);
     return { ok: true };
@@ -406,6 +502,7 @@ async function dispatch(bag: Bag, method: string, parts: string[], url: URL, bod
   if (a === 'communities' && b && c === 'join' && method === 'POST') return joinCommunity(bag, b, body);
   if (a === 'communities' && b && c === 'leave' && method === 'POST') return leaveCommunity(bag, b);
   if (a === 'communities' && b && c === 'members' && method === 'GET') return listMembers(bag, b);
+  if (a === 'communities' && b && c === 'reports' && method === 'GET') return listCommunityReports(bag, b);
   if (a === 'communities' && b && c === 'rooms' && method === 'POST') return addRoom(bag, b, body);
   if (a === 'communities' && b && c === 'invites' && method === 'POST') return communityInvite(bag, b);
   if (a === 'communities' && b && c === 'polls' && method === 'POST') return createPoll(bag, b, body);
@@ -436,6 +533,9 @@ async function dispatch(bag: Bag, method: string, parts: string[], url: URL, bod
   if (a === 'media' && b === 'uploads' && method === 'POST') return createUpload(bag, body);
   if (a === 'media' && b && c === 'complete' && method === 'POST') return completeUpload(bag, b, body);
   if (a === 'media' && b && method === 'GET' && !c) return mediaLink(bag, b);
+  if (a === 'push' && b === 'vapid' && method === 'GET') {
+    return { publicKey: bag.env.VAPID_PUBLIC_KEY || '', configured: !!bag.env.VAPID_PUBLIC_KEY && !!bag.env.VAPID_PRIVATE_KEY };
+  }
   if (a === 'stickers' && method === 'GET') {
     const packs = await q<Record<string, unknown>>(bag.db, `SELECT * FROM sticker_packs ORDER BY sort`);
     const stickers = await q<Record<string, unknown>>(bag.db, `SELECT * FROM stickers ORDER BY sort`);

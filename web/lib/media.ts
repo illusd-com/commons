@@ -110,7 +110,7 @@ export async function normalizeImage(bytes: Uint8Array, mime: string): Promise<{
     const thumbMeta = await sharp(out).metadata();
     return { bytes: new Uint8Array(out), mime: 'image/jpeg', width: thumbMeta.width ?? meta.width, height: thumbMeta.height ?? meta.height };
   } catch {
-    return { bytes: stripped, mime };
+    throw new HttpError(400, 'badType');
   }
 }
 

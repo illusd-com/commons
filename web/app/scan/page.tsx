@@ -1,12 +1,16 @@
 'use client';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { useLocale } from '@/components/commons/useCommons';
+import { Icon, IconLink } from '@/components/commons/Icon';
+import { useLocale, useMe } from '@/components/commons/useCommons';
 
 export default function Scan() {
   const { t } = useLocale();
+  const { status } = useMe();
   const video = useRef<HTMLVideoElement>(null);
+  const [error, setError] = useState('');
   useEffect(() => {
+    if (status !== 'in') return;
     let stop = false;
     let stream: MediaStream | null = null;
     const canvas = document.createElement('canvas');
@@ -33,13 +37,15 @@ export default function Scan() {
       };
       void video.current?.play();
       requestAnimationFrame(tick);
-    });
+    }).catch(() => setError(t('error.generic')));
     return () => { stop = true; stream?.getTracks().forEach((tr) => tr.stop()); };
-  }, []);
+  }, [t, status]);
+  if (status !== 'in') return null;
   return (
     <main className="app-scroll">
-      <a className="btn" href="/friends">{t('common.back')}</a>
+      <IconLink href="/friends" label={t('common.back')}><Icon name="back" /></IconLink>
       <h1>{t('friends.scan')}</h1>
+      {error ? <p className="muted">{error}</p> : null}
       <video ref={video} playsInline muted style={{ width: '100%', borderRadius: 20, background: '#111' }} />
     </main>
   );

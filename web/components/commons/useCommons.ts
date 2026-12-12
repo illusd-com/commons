@@ -26,6 +26,9 @@ export type Me = {
     notifPreview: boolean;
     quietStart: string | null;
     quietEnd: string | null;
+    findById: boolean;
+    findByQr: boolean;
+    findByLink: boolean;
   } | null;
 };
 
@@ -71,14 +74,24 @@ export function useMe() {
     }
   }, []);
   useEffect(() => {
+    if (typeof document !== 'undefined' && !document.cookie.split(';').some((part) => part.trim().startsWith('commons_csrf='))) {
+      setStatus('out');
+      return;
+    }
     void reload();
   }, [reload]);
   return { me, status, reload };
 }
 
-export function mediaUrl(id: string | null | undefined) {
-  if (!id) return '';
-  return `/api/v1/media/${id}/file`;
+export function useSignedMedia(id: string | null | undefined) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    void api<{ url: string }>(`/api/v1/media/${id}`).then((data) => { if (live) setUrl(data.url); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [id]);
+  return url;
 }
 
 export async function uploadImage(file: File, kind = 'image'): Promise<string> {

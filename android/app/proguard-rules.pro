@@ -1,0 +1,9 @@
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+-keep class cc.huhm.commons.BuildConfig { *; }
+-dontwarn okhttp3.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.conscrypt.**
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class cc.huhm.commons.ChatSyncWorker { <init>(...); }
+-keep class cc.huhm.commons.EventReminderWorker { <init>(...); }

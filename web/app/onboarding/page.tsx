@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/components/commons/api';
-import { uploadImage, useLocale } from '@/components/commons/useCommons';
+import { uploadImage, useLocale, useMe } from '@/components/commons/useCommons';
 
 export default function Onboarding() {
   const { t, locale, change } = useLocale();
+  const { status } = useMe();
   const router = useRouter();
   const [displayName, setDisplayName] = useState('');
   const [handle, setHandle] = useState('');
@@ -14,6 +15,8 @@ export default function Onboarding() {
   const [age, setAge] = useState<'adult' | 'minor'>('adult');
   const [rules, setRules] = useState(false);
   const [error, setError] = useState('');
+  useEffect(() => { if (status === 'out') router.replace('/'); }, [status, router]);
+  if (status !== 'in') return null;
   return (
     <main className="hero">
       <h1>{t('onboarding.title')}</h1>

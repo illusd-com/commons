@@ -80,10 +80,15 @@ export function messageLimits(ageGroup: string | null, createdAt: number, now: n
   return { perMin: 12, perHour: 200 };
 }
 
-/** Fails open when no checker is configured or the checker itself errors. */
-export async function precheckText(text: string, fetchImpl: typeof fetch): Promise<void> {
-  const endpoint = process.env.COMMONS_MODERATION_URL;
-  if (!endpoint) return;
+export type Precheck = 'ok' | 'deny' | 'hold';
+
+/**
+ * When COMMONS_MODERATION_URL is unset there is no checker, so text is allowed.
+ * When it is set, a deny blocks the message. A transport error, timeout, or
+ * non-OK response holds the message for review instead of publishing it.
+ */
+export async function precheckText(text: string, fetchImpl: typeof fetch, endpoint = process.env.COMMONS_MODERATION_URL): Promise<Precheck> {
+  if (!endpoint) return 'ok';
   try {
     const res = await fetchImpl(endpoint, {
       method: 'POST',
@@ -91,10 +96,21 @@ export async function precheckText(text: string, fetchImpl: typeof fetch): Promi
       body: JSON.stringify({ text }),
       signal: AbortSignal.timeout(2500),
     });
-    if (!res.ok) return;
+    if (!res.ok) return 'hold';
     const data = (await res.json()) as { allow?: boolean };
-    if (data.allow === false) throw new HttpError(400, 'keyword');
+    if (data.allow === false) return 'deny';
+    return 'ok';
   } catch (err) {
     if (err instanceof HttpError) throw err;
+    return 'hold';
   }
+}
+
+export function sanitizePreview(value: string): string {
+  return value
+    .replace(/<[^>]*>/g, '')
+    .replace(/&[#a-z0-9]+;/gi, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, 180);
 }

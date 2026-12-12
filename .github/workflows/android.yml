@@ -42,17 +42,24 @@ jobs:
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Unit tests
+        working-directory: android
+        run: chmod +x ./gradlew && ./gradlew :app:testDebugUnitTest --stacktrace
       - name: Assemble release APK
         working-directory: android
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ vars.COMMONS_GOOGLE_WEB_CLIENT_ID }}
-        run: chmod +x ./gradlew && ./gradlew assembleRelease --stacktrace
+        run: ./gradlew assembleRelease --stacktrace
       - name: Name the APK
         id: apk
         run: |
           VERSION=$(grep '^versionName=' android/version.properties | cut -d= -f2)
           SRC=$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)
           cp "$SRC" "commons-v${VERSION}.apk"
+          if grep -aE 'BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY|TURSO_AUTH_TOKEN|GOOGLE_CLIENT_SECRET|BLOB_READ_WRITE_TOKEN|VAPID_PRIVATE_KEY|COMMONS_S2S_SECRET' "commons-v${VERSION}.apk"; then
+            echo "secret pattern in APK" >&2
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "file=commons-v${VERSION}.apk" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4

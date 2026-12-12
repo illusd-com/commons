@@ -1,0 +1,50 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css"><style>
+.bg{position:absolute;inset:0;overflow:hidden}
+.bg .wash{position:absolute;border-radius:50%;filter:blur(90px)}
+.bg .w1{width:760px;height:700px;left:420px;top:380px;background:#DDD1BE;opacity:.75}
+.bg .w2{width:640px;height:620px;left:-200px;top:560px;background:#CED7D3;opacity:.8}
+.bg .w3{width:520px;height:480px;left:260px;top:980px;background:#E4D4C5;opacity:.7}
+.bg img.wave{position:absolute;inset:0;width:1080px;height:1350px}
+.mark{position:absolute;left:0;right:0;top:196px;text-align:center;font-size:64px;font-weight:600;letter-spacing:-.045em}
+.lenswrap{position:absolute;left:50%;top:640px;transform:translate(-50%,-50%);width:660px;height:660px}
+.shadow{position:absolute;left:60px;right:60px;bottom:-46px;height:70px;border-radius:50%;background:radial-gradient(ellipse at center,rgba(40,34,26,.28),rgba(40,34,26,0) 70%);filter:blur(10px)}
+.lens{position:absolute;inset:0;border-radius:50%;overflow:hidden;
+ background:rgba(255,255,255,.10);
+ box-shadow:0 40px 90px rgba(30,26,20,.20),0 4px 12px rgba(30,26,20,.08),
+  inset 0 2px 1px rgba(255,255,255,.95), inset 0 -3px 2px rgba(255,255,255,.55),
+  inset 3px 0 2px rgba(255,255,255,.45), inset -3px 0 2px rgba(255,255,255,.35),
+  inset 0 0 0 1px rgba(255,255,255,.7), inset 0 0 60px rgba(255,255,255,.25)}
+.lens .refrimg{position:absolute;inset:0;width:100%;height:100%}
+.lens .frost{position:absolute;inset:0;border-radius:50%;backdrop-filter:blur(1.5px);-webkit-backdrop-filter:blur(1.5px);
+ background:radial-gradient(circle at 50% 50%,rgba(255,255,255,.02) 55%,rgba(255,255,255,.22) 86%,rgba(255,255,255,.42) 100%)}
+.lens .spec{position:absolute;inset:14px;border-radius:50%;pointer-events:none;
+ background:conic-gradient(from 200deg,rgba(255,255,255,0) 0deg,rgba(255,255,255,.95) 35deg,rgba(255,255,255,.35) 70deg,rgba(255,255,255,0) 105deg);
+ -webkit-mask:radial-gradient(circle,transparent 0 96.5%,#000 98% 100%);mask:radial-gradient(circle,transparent 0 96.5%,#000 98% 100%);filter:blur(.6px)}
+.lens .rim{position:absolute;inset:0;border-radius:50%;pointer-events:none;
+ background:conic-gradient(from 20deg,rgba(255,255,255,0) 0deg,rgba(255,255,255,.85) 40deg,rgba(255,255,255,0) 100deg);
+ -webkit-mask:radial-gradient(circle,transparent 0 98.6%,#000 99.4% 100%);mask:radial-gradient(circle,transparent 0 98.6%,#000 99.4% 100%)}
+.lens .txt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.lens .txt .cs{font-family:var(--serif);font-style:italic;font-size:128px;line-height:.95;letter-spacing:-.02em;color:#171715}
+.lens .txt .cs2{font-size:118px;font-weight:600;letter-spacing:-.055em;line-height:.95;margin-top:-6px}
+.bottom{position:absolute;left:80px;right:80px;bottom:150px;text-align:center}
+.bottom .url{font-size:46px;font-weight:600;letter-spacing:-.035em}
+.bottom .av{margin-top:14px;font-size:22px;letter-spacing:.18em;text-transform:uppercase;color:var(--mute);font-weight:500}
+</style></head><body>
+<div class="bg">
+ <div class="wash w1"></div><div class="wash w2"></div><div class="wash w3"></div>
+ <img class="wave" src="wave.svg">
+</div>
+<div class="pad"><div class="top"><span>Messaging &amp; communities</span><span>04 / 04</span></div></div>
+<div class="mark">Commons</div>
+<div class="lenswrap">
+ <div class="shadow"></div>
+ <div class="lens">
+  <img class="refrimg" src="lens-refract.png">
+  <div class="frost"></div>
+  <div class="spec"></div>
+  <div class="rim"></div>
+  <div class="txt"><div class="cs">Coming</div><div class="cs2">soon</div></div>
+ </div>
+</div>
+<div class="bottom"><div class="url">commons.huhm.cc</div><div class="av">Android &middot; Web</div></div>
+</body></html>

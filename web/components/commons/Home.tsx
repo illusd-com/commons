@@ -3,10 +3,42 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from './api';
+import { Icon, IconButton, IconLink } from './Icon';
 import { TabBar } from './TabBar';
-import { mediaUrl, uploadImage, useLocale, useMe } from './useCommons';
+import { uploadImage, useLocale, useMe, useSignedMedia } from './useCommons';
 
 const TABS = ['chats', 'friends', 'communities', 'discover', 'me'] as const;
+
+function SignedImg({ id, className }: { id: string; className: string }) {
+  const url = useSignedMedia(id);
+  if (!url) return <span className={className} />;
+  return <img className={className} alt="" src={url} />;
+}
+const TONES = ['#8C7B6A', '#6F7F86', '#7E8770', '#8A7686', '#9A8068', '#6C7A8C', '#8B7A70'];
+
+function tone(name: string) {
+  let n = 0;
+  for (const ch of name) n = (n + ch.charCodeAt(0)) % TONES.length;
+  return TONES[n];
+}
+
+function Bones() {
+  return (
+    <div className="bones" aria-hidden>
+      {Array.from({ length: 6 }, (_, i) => (
+        <div className="bone" key={i}><i /><span><b /><s /></span></div>
+      ))}
+    </div>
+  );
+}
+
+function when(ts: number, locale: string) {
+  const date = new Date(ts);
+  const same = date.toDateString() === new Date().toDateString();
+  return same
+    ? date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+}
 
 type Chat = {
   id: string;
@@ -98,19 +130,22 @@ export function Home({ initial }: { initial: string }) {
     >
       <div className="pager" style={{ transform: `translateX(${-progress * 20}%)` }}>
         <section className="app-scroll" aria-label={t('tabs.chats')}>
-          <div className="top"><h1>{t('tabs.chats')}</h1><button className="btn" onClick={() => setShowArchived((v) => !v)}>{showArchived ? t('chats.unarchive') : t('chats.archive')}</button></div>
+          <div className="top"><h1>{t('tabs.chats')}</h1><IconButton label={showArchived ? t('chats.unarchive') : t('chats.archive')} onClick={() => setShowArchived((v) => !v)}><Icon name="archive" /></IconButton></div>
           <input className="search" placeholder={t('chats.search')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('chats.search')} />
-          {chats === null ? <div className="skel" /> : visibleChats.length === 0 ? (
-            <div className="empty"><h2>{t('chats.emptyTitle')}</h2><p className="muted">{t('chats.emptyBody')}</p></div>
+          {chats === null ? <Bones /> : visibleChats.length === 0 ? (
+            <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('chats.emptyTitle')}</h2><p>{t('chats.emptyBody')}</p></div>
           ) : visibleChats.map((chat) => (
-            <a className="item enter" key={chat.id} href={`/chat/${chat.id}`}>
-              <span className="avatar">{chat.title.slice(0, 1)}</span>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <strong>{chat.pinned ? '📌 ' : ''}{chat.title}</strong>
-                <span className="faint" style={{ display: 'block' }}>{chat.draft ? `${t('chats.draft')}: ${chat.draft}` : chat.lastMessage?.body || t(`chats.${chat.lastMessage?.kind || 'photo'}`)}</span>
+            <a className={chat.pinned ? 'chat-row pinned' : 'chat-row'} key={chat.id} href={`/chat/${chat.id}`}>
+              <span className="avatar" style={{ background: tone(chat.title) }}>{chat.title.slice(0, 1)}</span>
+              <span style={{ minWidth: 0 }}>
+                <strong>{chat.title}</strong>
+                <span className="preview">{chat.draft ? `${t('chats.draft')}: ${chat.draft}` : chat.lastMessage?.body || t(`chats.${chat.lastMessage?.kind || 'photo'}`)}</span>
               </span>
-              {!chat.notify ? <span className="faint">{t('chats.mute')}</span> : null}
-              {chat.unread > 0 ? <span className="badge">{chat.unread}</span> : null}
+              <span className="chat-meta">
+                <span>{chat.lastMessage ? when(chat.lastMessage.createdAt, locale) : ''}</span>
+                {!chat.notify ? <span className="faint">{t('chats.mute')}</span> : null}
+                {chat.unread > 0 ? <span className="badge">{chat.unread}</span> : null}
+              </span>
             </a>
           ))}
         </section>
@@ -137,7 +172,7 @@ export function Home({ initial }: { initial: string }) {
             }}>{t('friends.myQr')}</button>
             <button className="btn" onClick={() => router.push('/scan')}>{t('friends.scan')}</button>
           </div>
-          {qr ? <div className="card" dangerouslySetInnerHTML={{ __html: qr }} /> : null}
+          {qr ? <div className="card"><img alt={t('friends.myQr')} src={`data:image/svg+xml,${encodeURIComponent(qr)}`} width={180} height={180} /></div> : null}
           <h2>{t('friends.requests')}</h2>
           {(friends?.requests || []).map((r) => (
             <div className="item" key={r.id}>
@@ -157,19 +192,20 @@ export function Home({ initial }: { initial: string }) {
               <button className="btn" onClick={async () => { if (p.handle) await api('/api/v1/friends/requests', { method: 'POST', body: JSON.stringify({ toHandle: p.handle }) }); }}>{t('friends.add')}</button>
             </div>
           ))}
-          {(friends?.friends || []).length === 0 ? <div className="empty"><h2>{t('friends.emptyTitle')}</h2><p className="muted">{t('friends.emptyBody')}</p></div> : (friends?.friends || []).filter((f) => !f.hidden).map((f) => (
+          {(friends?.friends || []).length === 0 ? <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('friends.emptyTitle')}</h2><p className="muted">{t('friends.emptyBody')}</p></div> : (friends?.friends || []).filter((f) => !f.hidden).map((f) => (
             <div className="item" key={f.identityId}>
-              <span className="avatar">{f.displayName.slice(0, 1)}</span>
+              <span className="avatar" style={{ background: tone(f.displayName) }}>{f.displayName.slice(0, 1)}</span>
               <span style={{ flex: 1 }}><strong>{f.nickname || f.displayName}</strong><span className="faint" style={{ display: 'block' }}>@{f.handle}</span></span>
               <button className="btn" onClick={async () => { const dm = await api<{ roomId: string }>('/api/v1/chats/dm', { method: 'POST', body: JSON.stringify({ identityId: f.identityId }) }); router.push(`/chat/${dm.roomId}`); }}>{t('tabs.chats')}</button>
+              <button className="btn" onClick={async () => { await api('/api/v1/blocks', { method: 'POST', body: JSON.stringify({ identityId: f.identityId, block: true }) }); setFriends(await api('/api/v1/friends')); }}>{t('friends.block')}</button>
               <button className="btn" onClick={async () => { await api(`/api/v1/friends/${f.identityId}/favorite`, { method: 'PUT', body: JSON.stringify({ on: !f.favorite }) }); setFriends(await api('/api/v1/friends')); }}>{f.favorite ? t('friends.unfavorite') : t('friends.favorite')}</button>
             </div>
           ))}
         </section>
         <section className="app-scroll">
-          <div className="top"><h1>{t('tabs.communities')}</h1><a className="btn" href="/community/new">{t('communities.create')}</a></div>
-          {communities === null ? <div className="skel" /> : (communities.mine.length === 0 ? <div className="empty"><h2>{t('communities.emptyTitle')}</h2><p className="muted">{t('communities.emptyBody')}</p></div> : communities.mine.map((c) => (
-            <a className="item" key={c.id} href={`/community/${c.id}`}><span className="avatar">{c.name.slice(0, 1)}</span><span><strong>{c.name}</strong><span className="faint" style={{ display: 'block' }}>{c.description}</span></span></a>
+          <div className="top"><h1>{t('tabs.communities')}</h1><IconLink href="/community/new" label={t('communities.create')}><Icon name="plus" /></IconLink></div>
+          {communities === null ? <Bones /> : (communities.mine.length === 0 ? <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('communities.emptyTitle')}</h2><p className="muted">{t('communities.emptyBody')}</p></div> : communities.mine.map((c) => (
+            <a className="item" key={c.id} href={`/community/${c.id}`}><span className="avatar" style={{ background: tone(c.name) }}>{c.name.slice(0, 1)}</span><span><strong>{c.name}</strong><span className="faint" style={{ display: 'block' }}>{c.description}</span></span></a>
           )))}
         </section>
         <section className="app-scroll">
@@ -188,17 +224,28 @@ export function Home({ initial }: { initial: string }) {
         </section>
         <section className="app-scroll">
           <div className="top"><h1>{t('tabs.me')}</h1></div>
-          {me?.profile?.coverMediaId ? <img className="cover" alt="" src={mediaUrl(me.profile.coverMediaId)} /> : <div className="cover" />}
+          {me?.profile?.coverMediaId ? <SignedImg className="cover" id={me.profile.coverMediaId} /> : <div className="cover" />}
           <div className="row" style={{ marginTop: -28, paddingLeft: 16 }}>
-            {me?.profile?.avatarMediaId ? <img className="avatar-lg" alt="" src={mediaUrl(me.profile.avatarMediaId)} /> : <span className="avatar-lg">{me?.profile?.displayName?.slice(0, 1)}</span>}
+            {me?.profile?.avatarMediaId ? <SignedImg className="avatar-lg" id={me.profile.avatarMediaId} /> : <span className="avatar-lg">{me?.profile?.displayName?.slice(0, 1)}</span>}
           </div>
           <h2>{me?.profile?.displayName}</h2>
           <p className="faint">@{me?.profile?.handle} · {me?.profile?.statusMessage}</p>
           <p>{me?.profile?.bio}</p>
-          <div className="stack" style={{ marginTop: 16 }}>
-            <a className="btn" href="/settings">{t('me.settings')}</a>
-            <a className="btn" href="/notifications">{t('me.notifications')}</a>
-            {me?.admin ? <a className="btn" href="/admin">{t('admin.title')}</a> : null}
+          <form className="stack" onSubmit={async (e) => {
+            e.preventDefault();
+            const data = new FormData(e.currentTarget);
+            await api('/api/v1/me', { method: 'PATCH', body: JSON.stringify({ displayName: data.get('displayName'), handle: data.get('handle'), bio: data.get('bio') }) });
+            await reload();
+          }}>
+            <label className="field">{t('settings.profile')}<input name="displayName" defaultValue={me?.profile?.displayName || ''} aria-label={t('settings.profile')} /></label>
+            <label className="field">{t('friends.byId')}<input name="handle" defaultValue={me?.profile?.handle || ''} aria-label={t('friends.byId')} /></label>
+            <label className="field">{t('communities.description')}<input name="bio" defaultValue={me?.profile?.bio || ''} aria-label={t('communities.description')} /></label>
+            <button className="btn primary" type="submit">{t('common.save')}</button>
+          </form>
+          <div className="stack panel" style={{ marginTop: 16 }}>
+            <a className="item" href="/settings"><Icon name="settings" /><span>{t('me.settings')}</span></a>
+            <a className="item" href="/notifications"><Icon name="bell" /><span>{t('me.notifications')}</span></a>
+            {me?.admin ? <a className="item" href="/admin"><Icon name="gauge" /><span>{t('admin.title')}</span></a> : null}
             <label className="field">{t('settings.language')}
               <select value={locale} onChange={async (e) => {
                 const next = e.target.value;

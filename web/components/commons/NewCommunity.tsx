@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from './api';
+import { Icon, IconLink } from './Icon';
 import { useLocale } from './useCommons';
 
 export function NewCommunity() {
@@ -14,7 +15,7 @@ export function NewCommunity() {
   const [error, setError] = useState('');
   return (
     <main className="app-scroll">
-      <a className="btn" href="/communities">{t('common.back')}</a>
+      <IconLink href="/communities" label={t('common.back')}><Icon name="back" /></IconLink>
       <h1>{t('communities.create')}</h1>
       <form className="stack" onSubmit={async (e) => {
         e.preventDefault();

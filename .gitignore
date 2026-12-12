@@ -6,6 +6,8 @@ node_modules/
 keystore.properties
 .vercel/
 web/.data/
+web/test-results/
+web/playwright-report/
 web/.next/
 web/tsconfig.tsbuildinfo
 android/.gradle/

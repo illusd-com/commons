@@ -24,6 +24,13 @@ export async function ensureSchema(db: Client): Promise<void> {
   for (const sql of SCHEMA) {
     await db.execute(sql);
   }
+  for (const col of ['refresh_hash TEXT', 'family_id TEXT', 'access_expires_at INTEGER', 'step_up_at INTEGER', 'last_seen_at INTEGER']) {
+    try {
+      await db.execute(`ALTER TABLE sessions ADD COLUMN ${col}`);
+    } catch {
+      /* column already present */
+    }
+  }
   await db.execute(`INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('commons', 0)`);
   await db.execute(`INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('splinklez', 0)`);
   await seedStickers(db);
@@ -99,13 +106,25 @@ async function seedSplinklez(db: Client): Promise<void> {
 }
 
 async function seedCommons(db: Client): Promise<void> {
+  const renamed: [string, string, string, string, string][] = [
+    ['commons-general', 'Commons', 'Commons', 'A quiet room for anyone who just arrived.', '剛到的人，也可以安靜待著的房間。'],
+    ['commons-language', 'Language table', '語言桌', 'Practice a language with people who answer.', '和會回你的人一起練一種語言。'],
+    ['commons-makers', 'Makers', '創作者', 'What people are building, in their own words.', '大家正在做的事，用自己的話。'],
+  ];
+  for (const [id, from, to, fromBody, toBody] of renamed) {
+    await db.execute({
+      sql: `UPDATE communities SET name = ?, description = ? WHERE realm = 'commons' AND id = ? AND name = ? AND description = ?`,
+      args: [to, toBody, id, from, fromBody],
+    });
+  }
+  await db.execute(`UPDATE rooms SET topic = '' WHERE realm = 'commons' AND name = 'General' AND topic = 'General'`);
   const existing = await one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM communities WHERE realm = 'commons'`);
   if (Number(existing?.n ?? 0) > 0) return;
   const now = Date.now();
   const starters: [string, string, string, string][] = [
-    ['commons-general', 'Commons', 'life', 'A quiet room for anyone who just arrived.'],
-    ['commons-language', 'Language table', 'language', 'Practice a language with people who answer.'],
-    ['commons-makers', 'Makers', 'tech', 'What people are building, in their own words.'],
+    ['commons-general', 'Commons', 'life', '剛到的人，也可以安靜待著的房間。'],
+    ['commons-language', '語言桌', 'language', '和會回你的人一起練一種語言。'],
+    ['commons-makers', '創作者', 'tech', '大家正在做的事，用自己的話。'],
   ];
   for (const [id, name, category, description] of starters) {
     await db.execute({
@@ -115,8 +134,8 @@ async function seedCommons(db: Client): Promise<void> {
     });
     await db.execute({
       sql: `INSERT INTO rooms (realm, id, type, community_id, name, topic, status, created_at)
-            VALUES ('commons', ?, 'community', ?, 'General', ?, 'active', ?)`,
-      args: [`${id}-general`, id, 'General', now],
+            VALUES ('commons', ?, 'community', ?, 'General', '', 'active', ?)`,
+      args: [`${id}-general`, id, now],
     });
   }
 }

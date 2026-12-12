@@ -3,11 +3,13 @@ package cc.huhm.commons
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -39,12 +41,33 @@ half4 main(float2 xy) {
 """
 
 @Composable
+fun commonsGlassFill(): Brush {
+    val dark = LocalPalette.current.dark
+    return if (dark) {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.07f)))
+    } else {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.40f)))
+    }
+}
+
+@Composable
+fun commonsGlassEdge(): Color = if (LocalPalette.current.dark) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.85f)
+
+@Composable
 fun LiquidGlass(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(999.dp)
+    val dark = LocalPalette.current.dark
+    val fill = if (dark) {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.07f)))
+    } else {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.40f)))
+    }
+    val edge = if (dark) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.85f)
     Box(
         modifier
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.45f))
+            .background(fill)
+            .border(1.dp, edge, shape)
             .graphicsLayer {
                 if (Build.VERSION.SDK_INT >= 33) {
                     val shader = RuntimeShader(GLASS)

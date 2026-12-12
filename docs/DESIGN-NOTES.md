@@ -32,7 +32,7 @@ Read: README, `SKILL.md`, and the references that govern a product UI rather tha
 Taken into the product:
 
 - One type system. UI, body, and headings are Inter Tight. One accent word in a large headline is Instrument Serif Italic. CJK is Noto Sans TC, SC, JP, or KR from the active locale. OFL files are self-hosted with `next/font/local` and bundled in Android `res/font`.
-- One ink, one warm paper ground, one green action (`#0f6e56`). No violet. Interface stays mostly neutral; colour is the action, the glass, and the wave.
+- One ink (`#171715`), one warm paper ground (`#F2F0EB`), mute `#77746E`, hairline `rgba(23,23,21,.10)`. No green, no violet. The action is ink on paper. Colour lives in the glass, the washes, and the wave.
 - Spacing on a 4/8/12/16/24 scale. Body 16px. Labels 13px. Controls at least 44px.
 - Sentence-case copy. Buttons say what they do (“Continue with Google”, “Enter Commons”). Empty states say what to do next.
 - Hover and press are short (150ms ease-out, press scale 0.98). The tab pill is the exception the owner asked for: a spring with a little overshoot. Reduced motion drops the stretch and uses a critically damped spring.

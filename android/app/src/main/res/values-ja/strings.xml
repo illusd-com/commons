@@ -11,6 +11,8 @@
   <string name="common_send">送信</string>
   <string name="common_search">検索</string>
   <string name="common_back">戻る</string>
+  <string name="common_more">その他</string>
+  <string name="chat_attach">添付</string>
   <string name="common_close">閉じる</string>
   <string name="common_done">完了</string>
   <string name="common_error">問題が起きました</string>
@@ -22,19 +24,8 @@
   <string name="common_next">次へ</string>
   <string name="common_skip">スキップ</string>
   <string name="common_you">あなた</string>
-  <string name="intro_kicker">Commons</string>
-  <string name="intro_title">フィードではなく、人のための部屋。</string>
-  <string name="intro_lead">友だち、小さなグループ、公開コミュニティ。Splinklez と同じ Google アカウントで、プロフィールはこちらに残ります。</string>
-  <string name="intro_fact">5つの言語。ひとつの身元。Commons と Splinklez の内容は交わりません。</string>
-  <string name="intro_signIn">Google で続ける</string>
-  <string name="intro_signInHint">ログインが必要です。Google の subject を保存し、メールは確認済みのときだけ保存します。</string>
-  <string name="intro_missingGoogle">このサーバーでは Google ログインがまだ設定されていません。</string>
-  <string name="intro_slide1Title">ひとりと話す</string>
-  <string name="intro_slide1Body">Commons ID、QR コード、リンクで追加します。相手が承認するまで依頼は待ちます。</string>
-  <string name="intro_slide2Title">グループを残す</string>
-  <string name="intro_slide2Body">写真、スタンプ、短い音声は会話の中に残り、返信とリアクションができます。</string>
-  <string name="intro_slide3Title">コミュニティに入る</string>
-  <string name="intro_slide3Body">大きな部屋には名前、ルール、投票、イベントがあります。そこで使うニックネームは自分で選びます。</string>
+  <string name="intro_signIn">Google でログイン</string>
+  <string name="intro_missingGoogle">いまは Google でログインできません。</string>
   <string name="splash_word">Commons</string>
   <string name="tabs_chats">チャット</string>
   <string name="tabs_friends">友だち</string>
@@ -130,6 +121,7 @@
   <string name="communities_announcements">お知らせ</string>
   <string name="communities_polls">投票</string>
   <string name="communities_events">イベント</string>
+  <string name="communities_reminder">24時間以内に開始</string>
   <string name="communities_invite">招待リンク</string>
   <string name="communities_nickname">このコミュニティでのニックネーム</string>
   <string name="communities_slowMode">低速モード（秒）</string>
@@ -173,6 +165,10 @@
   <string name="settings_system">システム</string>
   <string name="settings_privacy">プライバシー</string>
   <string name="settings_whoCanAdd">追加できる人</string>
+  <string name="settings_findById">IDで見つけられる</string>
+  <string name="settings_findByQr">QRで見つけられる</string>
+  <string name="settings_findByLink">リンクで見つけられる</string>
+  <string name="settings_secure">機密画面を履歴に出さない</string>
   <string name="settings_everyone">全員</string>
   <string name="settings_friendsOfFriends">友だちの友だち</string>
   <string name="settings_nobody">誰も追加できない</string>
@@ -212,7 +208,7 @@
   <string name="safety_privacyTitle">プライバシー</string>
   <string name="safety_guidelinesBody">人に話しかけてください。電話番号、連絡先 ID、住所はマスクされます。未成年はリンクを投稿できません。嫌がらせ、未成年が関わる性的な内容、詐欺は削除します。ブロック、報告、退出ができます。</string>
   <string name="safety_termsBody">Commons は各地の人のためのサービスです。Google でログインします。同じ Google アカウントは Splinklez の同一人物ですが、プロフィール、友だち、メッセージは二つのレルムを越えません。設定から書き出しと削除ができます。削除は両方のレルムを消します。</string>
-  <string name="safety_privacyBody">Google の subject を保存します。メールは Google が確認済みとしたときだけ保存します。メッセージ、メディア、プッシュトークンは、そのレルムのデータベースと非公開ストレージに残ります。個人データを販売しません。メディアのリンクは5分で切れ、メンバーだけが開けます。</string>
+  <string name="safety_privacyBody">ログイン時のアカウント識別子を保存します。メールはログイン元が確認済みとしたときだけ保存します。メッセージ、メディア、プッシュトークンは、そのレルムのデータベースと非公開ストレージに残ります。個人データを販売しません。メディアのリンクは5分で切れ、メンバーだけが開けます。</string>
   <string name="error_unauthorized">続けるにはログインしてください。</string>
   <string name="error_notFound">見つかりません。</string>
   <string name="error_forbidden">それはできません。</string>
@@ -237,4 +233,20 @@
   <string name="cat_local">地元</string>
   <string name="communities_name">名前</string>
   <string name="communities_description">どんな場所か</string>
+
+  <string name="land_kicker">メッセージとコミュニティ</string>
+  <string name="land_tag_before">あなたの人たちが、</string>
+  <string name="land_tag_accent">ここに集まる。</string>
+
+  <string name="chat_online">オンライン</string>
+  <string name="chat_memberCount">%1$d人</string>
+  <string name="chat_zoom">タップして拡大</string>
+  <string name="communities_yes">はい</string>
+  <string name="communities_no">いいえ</string>
+  <string name="realm_splinklez">Splinklez</string>
+  <string name="settings_langZhHant">繁体字中国語</string>
+  <string name="settings_langZhHans">簡体字中国語</string>
+  <string name="settings_langEn">英語</string>
+  <string name="settings_langJa">日本語</string>
+  <string name="settings_langKo">韓国語</string>
 </resources>

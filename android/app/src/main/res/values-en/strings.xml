@@ -11,6 +11,8 @@
   <string name="common_send">Send</string>
   <string name="common_search">Search</string>
   <string name="common_back">Back</string>
+  <string name="common_more">More</string>
+  <string name="chat_attach">Attach</string>
   <string name="common_close">Close</string>
   <string name="common_done">Done</string>
   <string name="common_error">Something went wrong</string>
@@ -22,19 +24,8 @@
   <string name="common_next">Next</string>
   <string name="common_skip">Skip</string>
   <string name="common_you">You</string>
-  <string name="intro_kicker">Commons</string>
-  <string name="intro_title">Rooms for people, not for a feed.</string>
-  <string name="intro_lead">Friends, small groups, and public communities. The same account you use on Splinklez, with a profile that stays here.</string>
-  <string name="intro_fact">Five languages. One identity. Nothing crosses between Commons and Splinklez.</string>
   <string name="intro_signIn">Continue with Google</string>
-  <string name="intro_signInHint">Sign-in is required. We keep the Google subject id, and the email only when Google says it is verified.</string>
-  <string name="intro_missingGoogle">Google sign-in is not configured on this server yet.</string>
-  <string name="intro_slide1Title">Talk with one person</string>
-  <string name="intro_slide1Body">Add someone by their Commons ID, a QR code, or a link. A request waits until they accept.</string>
-  <string name="intro_slide2Title">Keep a group</string>
-  <string name="intro_slide2Body">Photos, stickers, and short voice notes stay in the conversation, with replies and reactions.</string>
-  <string name="intro_slide3Title">Join a community</string>
-  <string name="intro_slide3Body">Large rooms have their own name, rules, polls, and events. You pick the nickname you use there.</string>
+  <string name="intro_missingGoogle">Google sign-in is not available right now.</string>
   <string name="splash_word">Commons</string>
   <string name="tabs_chats">Chats</string>
   <string name="tabs_friends">Friends</string>
@@ -130,6 +121,7 @@
   <string name="communities_announcements">Announcements</string>
   <string name="communities_polls">Polls</string>
   <string name="communities_events">Events</string>
+  <string name="communities_reminder">Starts within a day</string>
   <string name="communities_invite">Invite link</string>
   <string name="communities_nickname">Nickname in this community</string>
   <string name="communities_slowMode">Slow mode (seconds)</string>
@@ -173,6 +165,10 @@
   <string name="settings_system">System</string>
   <string name="settings_privacy">Privacy</string>
   <string name="settings_whoCanAdd">Who can add me</string>
+  <string name="settings_findById">People can find me by ID</string>
+  <string name="settings_findByQr">People can find me by QR</string>
+  <string name="settings_findByLink">People can find me by link</string>
+  <string name="settings_secure">Hide sensitive screens from recents</string>
   <string name="settings_everyone">Everyone</string>
   <string name="settings_friendsOfFriends">Friends of friends</string>
   <string name="settings_nobody">No one</string>
@@ -212,7 +208,7 @@
   <string name="safety_privacyTitle">Privacy</string>
   <string name="safety_guidelinesBody">Write to people, not at them. Phone numbers, messenger IDs, and street addresses are masked. Minors cannot post links. Harassment, sexual content involving minors, and scams are removed. You can block, report, and leave.</string>
   <string name="safety_termsBody">Commons is operated for a global audience. You sign in with Google. The same Google account is the same person as on Splinklez, but profiles, friends, and messages do not cross between the two realms. You can export or delete your account from Settings. Deleting the account removes both realms.</string>
-  <string name="safety_privacyBody">We store your Google subject id, and your email only when Google marks it verified. Message content, media, and push tokens stay in the Commons database and private object storage for the realm you are in. We do not sell personal data. Media links expire within five minutes and require membership.</string>
+  <string name="safety_privacyBody">We store the account identifier from your sign-in, and your email only when that sign-in marks it verified. Message content, media, and push tokens stay in the Commons database and private object storage for the realm you are in. We do not sell personal data. Media links expire within five minutes and require membership.</string>
   <string name="error_unauthorized">Sign in to continue.</string>
   <string name="error_notFound">That could not be found.</string>
   <string name="error_forbidden">You cannot do that.</string>
@@ -237,4 +233,20 @@
   <string name="cat_local">Local</string>
   <string name="communities_name">Name</string>
   <string name="communities_description">What it is for</string>
+
+  <string name="land_kicker">Messaging &amp; communities</string>
+  <string name="land_tag_before">Where your people</string>
+  <string name="land_tag_accent">gather.</string>
+
+  <string name="chat_online">Online</string>
+  <string name="chat_memberCount">%1$d members</string>
+  <string name="chat_zoom">Tap to zoom</string>
+  <string name="communities_yes">Yes</string>
+  <string name="communities_no">No</string>
+  <string name="realm_splinklez">Splinklez</string>
+  <string name="settings_langZhHant">Traditional Chinese</string>
+  <string name="settings_langZhHans">Simplified Chinese</string>
+  <string name="settings_langEn">English</string>
+  <string name="settings_langJa">Japanese</string>
+  <string name="settings_langKo">Korean</string>
 </resources>

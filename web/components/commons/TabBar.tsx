@@ -4,13 +4,52 @@ import { useEffect, useRef } from 'react';
 import { GlassLayer } from '@/vendor/liquid-glass/glass-layer';
 import { SPRINGS, stepSpring, type Spring } from '@/vendor/liquid-glass/engine';
 
-const ICONS = [
-  'M4 6h16v10H7l-3 3V6z',
-  'M8 11a4 4 0 1 1 8 0 4 4 0 0 1-8 0zm-3 9a6 6 0 0 1 14 0',
-  'M4 8h16v11H4zM8 8V6a4 4 0 0 1 8 0v2',
-  'M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 4v4l3 2',
-  'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-6 8a6 6 0 0 1 12 0',
-];
+function TabIcon({ index }: { index: number }) {
+  const common = {
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.6,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+  };
+  if (index === 0) {
+    return <svg {...common}><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 13.5z" /></svg>;
+  }
+  if (index === 1) {
+    return (
+      <svg {...common}>
+        <circle cx="9" cy="8.5" r="3.2" />
+        <path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5" />
+        <circle cx="16.5" cy="9.5" r="2.5" />
+        <path d="M15.8 14.2c2.4.1 4.2 1.7 4.7 4.3" />
+      </svg>
+    );
+  }
+  if (index === 2) {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="8" />
+        <path d="M4 12h16M12 4c2.4 2.4 3.4 5 3.4 8s-1 5.6-3.4 8c-2.4-2.4-3.4-5-3.4-8s1-5.6 3.4-8z" />
+      </svg>
+    );
+  }
+  if (index === 3) {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="8" />
+        <path d="m14.8 9.2-1.6 4-4 1.6 1.6-4z" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <circle cx="12" cy="8.5" r="3.4" />
+      <path d="M5.5 19.5c.8-3.6 3.3-5.5 6.5-5.5s5.7 1.9 6.5 5.5" />
+    </svg>
+  );
+}
 
 export function TabBar({
   labels,
@@ -141,9 +180,7 @@ export function TabBar({
                 onSelect(i);
               }}
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
-                <path d={ICONS[i]} />
-              </svg>
+              <TabIcon index={i} />
               <span>{label}</span>
               {badges[i] > 0 ? <span className="badge">{badges[i]}</span> : null}
             </button>

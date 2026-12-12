@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { Icon, IconLink } from './Icon';
 import { useLocale } from './useCommons';
 
 type Room = { id: string; name: string; topic: string };
@@ -10,14 +11,14 @@ type Event = { id: string; title: string; body: string; place: string; startsAt:
 type Member = { identityId: string; displayName: string; nickname: string | null; role: string };
 
 export function Community({ id }: { id: string }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [data, setData] = useState<{ community: { name: string; description: string; rules: string; joinPolicy: string }; rooms: Room[]; membership: { status: string; nickname: string | null; role: string | null } | null } | null>(null);
   const [polls, setPolls] = useState<Poll[]>([]);
   const [events, setEvents] = useState<Event[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [nickname, setNickname] = useState('');
   const [question, setQuestion] = useState('');
-  const [options, setOptions] = useState('Yes\nNo');
+  const [options, setOptions] = useState(`${t('communities.yes')}\n${t('communities.no')}`);
   const [title, setTitle] = useState('');
   const [place, setPlace] = useState('');
   const [invite, setInvite] = useState('');
@@ -33,11 +34,11 @@ export function Community({ id }: { id: string }) {
   }
   useEffect(() => { void load().catch(() => setData(null)); }, [id]);
 
-  if (!data) return <div className="app-scroll"><div className="skel" /><a href="/communities">{t('common.back')}</a></div>;
+  if (!data) return <div className="app-scroll"><IconLink href="/communities" label={t('common.back')}><Icon name="back" /></IconLink><div className="skel" /></div>;
   const joined = data.membership?.status === 'active';
   return (
-    <div className="app-scroll" style={{ paddingBottom: 32 }}>
-      <a className="btn" href="/communities">{t('common.back')}</a>
+    <div className="app-scroll">
+      <IconLink href="/communities" label={t('common.back')}><Icon name="back" /></IconLink>
       <h1 style={{ marginTop: 12 }}>{data.community.name}</h1>
       <p className="muted">{data.community.description}</p>
       {data.community.rules ? <div className="card"><h2>{t('communities.rules')}</h2><p>{data.community.rules}</p></div> : null}
@@ -93,7 +94,8 @@ export function Community({ id }: { id: string }) {
           {events.map((ev) => (
             <div className="card" key={ev.id}>
               <strong>{ev.title}</strong>
-              <p className="faint">{new Date(ev.startsAt).toLocaleString()} · {ev.place}</p>
+              <p className="faint">{new Date(ev.startsAt).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · {ev.place}</p>
+              {ev.startsAt - Date.now() > 0 && ev.startsAt - Date.now() < 86400000 ? <p>{t('communities.reminder')}</p> : null}
               <p>{ev.body}</p>
               <div className="row">
                 {(['going', 'maybe', 'no'] as const).map((status) => (
@@ -116,8 +118,12 @@ export function Community({ id }: { id: string }) {
           {members.map((m) => (
             <div className="item" key={m.identityId}>
               <span style={{ flex: 1 }}>{m.nickname || m.displayName} <span className="faint">{t(`communities.${m.role}`)}</span></span>
-              {(data.membership?.role === 'owner' || data.membership?.role === 'admin') && m.role === 'member' ? (
-                <button className="btn" onClick={() => api('/api/v1/moderation', { method: 'POST', body: JSON.stringify({ action: 'mute', identityId: m.identityId, communityId: id, scope: id }) })}>{t('communities.muteUser')}</button>
+              {(data.membership?.role === 'owner' || data.membership?.role === 'admin' || data.membership?.role === 'mod') && m.role === 'member' ? (
+                <>
+                  <button className="btn" onClick={() => api('/api/v1/moderation', { method: 'POST', body: JSON.stringify({ action: 'mute', identityId: m.identityId, communityId: id, scope: id }) })}>{t('communities.muteUser')}</button>
+                  <button className="btn" onClick={() => api('/api/v1/moderation', { method: 'POST', body: JSON.stringify({ action: 'kick', identityId: m.identityId, communityId: id, scope: id }) })}>{t('communities.kick')}</button>
+                  <button className="btn" onClick={() => api('/api/v1/moderation', { method: 'POST', body: JSON.stringify({ action: 'ban', identityId: m.identityId, communityId: id, scope: id }) })}>{t('communities.ban')}</button>
+                </>
               ) : null}
             </div>
           ))}
