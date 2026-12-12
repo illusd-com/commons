@@ -1,0 +1,7 @@
+node_modules/
+.env*
+!.env.example
+*.keystore
+*.jks
+keystore.properties
+.vercel/
