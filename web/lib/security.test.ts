@@ -62,6 +62,24 @@ test('locale catalogs share every key', () => {
   }
 });
 
+test('landing copy stays in the promo voice', () => {
+  const banned = /Splinklez|subject|動態牆|跟人說話的房間|信息流|フィード/;
+  for (const locale of LOCALES) {
+    for (const [key, value] of Object.entries(DICTS[locale])) {
+      if (key.startsWith('land.') || key.startsWith('intro.')) assert.equal(banned.test(value), false, `${locale} ${key}`);
+    }
+  }
+  const zh = DICTS['zh-Hant'];
+  assert.equal(zh['land.kicker'], '訊息與社群');
+  assert.equal(zh['land.tagBefore'], '讓你的人，');
+  assert.equal(zh['land.tagAccent'], '聚在這裡。');
+  assert.equal(zh['land.featuresTitle'], '你在乎的人需要的一切，');
+  assert.equal(zh['land.featuresAccent'], '都在這個安靜的地方。');
+  assert.equal(zh['land.langTitle'], '五種語言，');
+  assert.equal(zh['land.langAccent'], '同一個 Commons。');
+  assert.equal(zh['intro.signIn'], '用 Google 登入');
+});
+
 test('preview text drops tags', () => {
   assert.equal(sanitizePreview('<script>alert(1)</script>Hello'), 'alert(1)Hello');
   assert.equal(sanitizePreview('A &amp; B').includes('&'), false);

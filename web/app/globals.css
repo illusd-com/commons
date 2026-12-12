@@ -834,6 +834,10 @@ html[data-theme='dark'] .land-wash.c { background: #3c342c; opacity: 0.7; }
   color: var(--mute);
   font-weight: 500;
 }
+.land-top > span, .land-foot > span { white-space: nowrap; }
+@media (max-width: 720px) {
+  .land-top, .land-foot { letter-spacing: 0.06em; font-size: 11px; gap: 10px; }
+}
 .land-top b, .land-mark {
   color: var(--ink);
   font-weight: 600;
