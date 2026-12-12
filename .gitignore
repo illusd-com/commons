@@ -5,3 +5,11 @@ node_modules/
 *.jks
 keystore.properties
 .vercel/
+web/.data/
+web/.next/
+web/tsconfig.tsbuildinfo
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk

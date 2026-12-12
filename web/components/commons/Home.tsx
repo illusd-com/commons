@@ -1,0 +1,231 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { api } from './api';
+import { TabBar } from './TabBar';
+import { mediaUrl, uploadImage, useLocale, useMe } from './useCommons';
+
+const TABS = ['chats', 'friends', 'communities', 'discover', 'me'] as const;
+
+type Chat = {
+  id: string;
+  type: string;
+  title: string;
+  pinned: boolean;
+  archived: boolean;
+  draft: string;
+  notify: boolean;
+  unread: number;
+  lastMessage: { body: string; kind: string; createdAt: number } | null;
+};
+type Friend = {
+  identityId: string;
+  handle: string | null;
+  displayName: string;
+  nickname: string | null;
+  favorite: boolean;
+  hidden: boolean;
+  statusMessage?: string;
+};
+type Request = { id: string; incoming: boolean; fromName: string; toName: string; message: string; fromId: string };
+type Community = { id: string; name: string; description: string; category: string | null; members?: number };
+
+export function Home({ initial }: { initial: string }) {
+  const router = useRouter();
+  const { t, locale, change } = useLocale();
+  const { me, status, reload } = useMe();
+  const start = Math.max(0, TABS.indexOf((initial as (typeof TABS)[number]) || 'chats'));
+  const [index, setIndex] = useState(start);
+  const [progress, setProgress] = useState(start);
+  const [q, setQ] = useState('');
+  const [chats, setChats] = useState<Chat[] | null>(null);
+  const [friends, setFriends] = useState<{ friends: Friend[]; requests: Request[] } | null>(null);
+  const [communities, setCommunities] = useState<{ mine: Community[]; discover: Community[] } | null>(null);
+  const [discover, setDiscover] = useState<{ communities: Community[]; people: Friend[]; categories: string[] } | null>(null);
+  const [handle, setHandle] = useState('');
+  const [note, setNote] = useState('');
+  const [qr, setQr] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
+
+  useEffect(() => {
+    if (status === 'out') router.replace('/');
+    if (me?.needsOnboarding) router.replace('/onboarding');
+  }, [status, me, router]);
+
+  useEffect(() => {
+    void api<{ chats: Chat[] }>('/api/v1/chats').then((d) => setChats(d.chats)).catch(() => setChats([]));
+    void api<{ friends: Friend[]; requests: Request[] }>('/api/v1/friends').then(setFriends).catch(() => setFriends({ friends: [], requests: [] }));
+    void api<{ mine: Community[]; discover: Community[] }>('/api/v1/communities').then(setCommunities).catch(() => setCommunities({ mine: [], discover: [] }));
+    void api<{ communities: Community[]; people: Friend[]; categories: string[] }>('/api/v1/discover').then(setDiscover).catch(() => setDiscover({ communities: [], people: [], categories: [] }));
+  }, []);
+
+  const labels = useMemo(() => [t('tabs.chats'), t('tabs.friends'), t('tabs.communities'), t('tabs.discover'), t('tabs.me')], [t]);
+  const unread = chats?.reduce((n, c) => n + (c.archived ? 0 : c.unread), 0) || 0;
+  const incoming = friends?.requests.filter((r) => r.incoming).length || 0;
+
+  function select(i: number) {
+    setIndex(i);
+    setProgress(i);
+    const tab = TABS[i];
+    history.replaceState(null, '', `/${tab}`);
+  }
+
+  const visibleChats = (chats || []).filter((c) => (showArchived ? c.archived : !c.archived) && (!q || c.title.toLowerCase().includes(q.toLowerCase())));
+
+  return (
+    <div
+      className="viewport"
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest('.tabbar, input, textarea, a, button')) return;
+        (e.currentTarget as HTMLElement).dataset.x = String(e.clientX);
+        (e.currentTarget as HTMLElement).dataset.p = String(progress);
+      }}
+      onPointerMove={(e) => {
+        const host = e.currentTarget as HTMLElement;
+        if (!host.dataset.x) return;
+        const dx = e.clientX - Number(host.dataset.x);
+        const next = Math.max(0, Math.min(4, Number(host.dataset.p) - dx / host.clientWidth));
+        setProgress(next);
+      }}
+      onPointerUp={(e) => {
+        const host = e.currentTarget as HTMLElement;
+        if (!host.dataset.x) return;
+        const next = Math.max(0, Math.min(4, Math.round(progress)));
+        delete host.dataset.x;
+        select(next);
+      }}
+    >
+      <div className="pager" style={{ transform: `translateX(${-progress * 20}%)` }}>
+        <section className="app-scroll" aria-label={t('tabs.chats')}>
+          <div className="top"><h1>{t('tabs.chats')}</h1><button className="btn" onClick={() => setShowArchived((v) => !v)}>{showArchived ? t('chats.unarchive') : t('chats.archive')}</button></div>
+          <input className="search" placeholder={t('chats.search')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('chats.search')} />
+          {chats === null ? <div className="skel" /> : visibleChats.length === 0 ? (
+            <div className="empty"><h2>{t('chats.emptyTitle')}</h2><p className="muted">{t('chats.emptyBody')}</p></div>
+          ) : visibleChats.map((chat) => (
+            <a className="item enter" key={chat.id} href={`/chat/${chat.id}`}>
+              <span className="avatar">{chat.title.slice(0, 1)}</span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <strong>{chat.pinned ? '📌 ' : ''}{chat.title}</strong>
+                <span className="faint" style={{ display: 'block' }}>{chat.draft ? `${t('chats.draft')}: ${chat.draft}` : chat.lastMessage?.body || t(`chats.${chat.lastMessage?.kind || 'photo'}`)}</span>
+              </span>
+              {!chat.notify ? <span className="faint">{t('chats.mute')}</span> : null}
+              {chat.unread > 0 ? <span className="badge">{chat.unread}</span> : null}
+            </a>
+          ))}
+        </section>
+        <section className="app-scroll">
+          <div className="top"><h1>{t('tabs.friends')}</h1></div>
+          <form className="row" onSubmit={async (e) => {
+            e.preventDefault();
+            setNote('');
+            try {
+              await api('/api/v1/friends/requests', { method: 'POST', body: JSON.stringify({ toHandle: handle, message: note }) });
+              setHandle('');
+              const next = await api<{ friends: Friend[]; requests: Request[] }>('/api/v1/friends');
+              setFriends(next);
+            } catch (err) { setNote(err instanceof Error ? err.message : t('error.generic')); }
+          }}>
+            <input className="search" aria-label={t('friends.byId')} placeholder={t('friends.byId')} value={handle} onChange={(e) => setHandle(e.target.value)} />
+            <button className="btn primary" type="submit">{t('friends.add')}</button>
+          </form>
+          {note ? <p className="faint">{note}</p> : null}
+          <div className="row" style={{ margin: '12px 0' }}>
+            <button className="btn" onClick={async () => {
+              const data = await api<{ svg: string }>('/api/v1/me/qr');
+              setQr(data.svg);
+            }}>{t('friends.myQr')}</button>
+            <button className="btn" onClick={() => router.push('/scan')}>{t('friends.scan')}</button>
+          </div>
+          {qr ? <div className="card" dangerouslySetInnerHTML={{ __html: qr }} /> : null}
+          <h2>{t('friends.requests')}</h2>
+          {(friends?.requests || []).map((r) => (
+            <div className="item" key={r.id}>
+              <span style={{ flex: 1 }}>{r.incoming ? r.fromName : r.toName}</span>
+              {r.incoming ? (
+                <>
+                  <button className="btn primary" onClick={async () => { await api(`/api/v1/friends/requests/${r.id}/accept`, { method: 'POST', body: '{}' }); setFriends(await api('/api/v1/friends')); }}>{t('friends.accept')}</button>
+                  <button className="btn" onClick={async () => { await api(`/api/v1/friends/requests/${r.id}/decline`, { method: 'POST', body: '{}' }); setFriends(await api('/api/v1/friends')); }}>{t('friends.decline')}</button>
+                </>
+              ) : <button className="btn" onClick={async () => { await api(`/api/v1/friends/requests/${r.id}/cancel`, { method: 'POST', body: '{}' }); setFriends(await api('/api/v1/friends')); }}>{t('friends.cancelRequest')}</button>}
+            </div>
+          ))}
+          <h2 style={{ marginTop: 16 }}>{t('friends.recommendations')}</h2>
+          {(discover?.people || []).map((p) => (
+            <div className="item" key={p.identityId}>
+              <span style={{ flex: 1 }}>{p.displayName} <span className="faint">@{p.handle}</span></span>
+              <button className="btn" onClick={async () => { if (p.handle) await api('/api/v1/friends/requests', { method: 'POST', body: JSON.stringify({ toHandle: p.handle }) }); }}>{t('friends.add')}</button>
+            </div>
+          ))}
+          {(friends?.friends || []).length === 0 ? <div className="empty"><h2>{t('friends.emptyTitle')}</h2><p className="muted">{t('friends.emptyBody')}</p></div> : (friends?.friends || []).filter((f) => !f.hidden).map((f) => (
+            <div className="item" key={f.identityId}>
+              <span className="avatar">{f.displayName.slice(0, 1)}</span>
+              <span style={{ flex: 1 }}><strong>{f.nickname || f.displayName}</strong><span className="faint" style={{ display: 'block' }}>@{f.handle}</span></span>
+              <button className="btn" onClick={async () => { const dm = await api<{ roomId: string }>('/api/v1/chats/dm', { method: 'POST', body: JSON.stringify({ identityId: f.identityId }) }); router.push(`/chat/${dm.roomId}`); }}>{t('tabs.chats')}</button>
+              <button className="btn" onClick={async () => { await api(`/api/v1/friends/${f.identityId}/favorite`, { method: 'PUT', body: JSON.stringify({ on: !f.favorite }) }); setFriends(await api('/api/v1/friends')); }}>{f.favorite ? t('friends.unfavorite') : t('friends.favorite')}</button>
+            </div>
+          ))}
+        </section>
+        <section className="app-scroll">
+          <div className="top"><h1>{t('tabs.communities')}</h1><a className="btn" href="/community/new">{t('communities.create')}</a></div>
+          {communities === null ? <div className="skel" /> : (communities.mine.length === 0 ? <div className="empty"><h2>{t('communities.emptyTitle')}</h2><p className="muted">{t('communities.emptyBody')}</p></div> : communities.mine.map((c) => (
+            <a className="item" key={c.id} href={`/community/${c.id}`}><span className="avatar">{c.name.slice(0, 1)}</span><span><strong>{c.name}</strong><span className="faint" style={{ display: 'block' }}>{c.description}</span></span></a>
+          )))}
+        </section>
+        <section className="app-scroll">
+          <div className="top"><h1>{t('tabs.discover')}</h1></div>
+          <input className="search" placeholder={t('discover.search')} aria-label={t('discover.search')} onChange={async (e) => {
+            const data = await api<{ communities: Community[]; people: Friend[]; categories: string[] }>(`/api/v1/discover?q=${encodeURIComponent(e.target.value)}`);
+            setDiscover(data);
+          }} />
+          <div className="row" style={{ flexWrap: 'wrap', margin: '12px 0' }}>
+            {(discover?.categories || []).map((c) => <button key={c} className="btn" onClick={async () => setDiscover(await api(`/api/v1/discover?category=${c}`))}>{t(`cat.${c}`)}</button>)}
+          </div>
+          <h2>{t('discover.trending')}</h2>
+          {(discover?.communities || []).length === 0 ? <p className="muted">{t('discover.empty')}</p> : (discover?.communities || []).map((c) => (
+            <a className="item" key={c.id} href={`/community/${c.id}`}><span style={{ flex: 1 }}><strong>{c.name}</strong><span className="faint" style={{ display: 'block' }}>{c.description}</span></span></a>
+          ))}
+        </section>
+        <section className="app-scroll">
+          <div className="top"><h1>{t('tabs.me')}</h1></div>
+          {me?.profile?.coverMediaId ? <img className="cover" alt="" src={mediaUrl(me.profile.coverMediaId)} /> : <div className="cover" />}
+          <div className="row" style={{ marginTop: -28, paddingLeft: 16 }}>
+            {me?.profile?.avatarMediaId ? <img className="avatar-lg" alt="" src={mediaUrl(me.profile.avatarMediaId)} /> : <span className="avatar-lg">{me?.profile?.displayName?.slice(0, 1)}</span>}
+          </div>
+          <h2>{me?.profile?.displayName}</h2>
+          <p className="faint">@{me?.profile?.handle} · {me?.profile?.statusMessage}</p>
+          <p>{me?.profile?.bio}</p>
+          <div className="stack" style={{ marginTop: 16 }}>
+            <a className="btn" href="/settings">{t('me.settings')}</a>
+            <a className="btn" href="/notifications">{t('me.notifications')}</a>
+            {me?.admin ? <a className="btn" href="/admin">{t('admin.title')}</a> : null}
+            <label className="field">{t('settings.language')}
+              <select value={locale} onChange={async (e) => {
+                const next = e.target.value;
+                change(next as typeof locale);
+                await api('/api/v1/me', { method: 'PATCH', body: JSON.stringify({ locale: next }) });
+                location.reload();
+              }}>
+                <option value="zh-Hant">繁體中文</option>
+                <option value="en">English</option>
+                <option value="ja">日本語</option>
+                <option value="zh-Hans">简体中文</option>
+                <option value="ko">한국어</option>
+              </select>
+            </label>
+            <label className="btn">{t('me.cover')}
+              <input hidden type="file" accept="image/*" onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const id = await uploadImage(file, 'avatar');
+                await api('/api/v1/me', { method: 'PATCH', body: JSON.stringify({ coverMediaId: id }) });
+                await reload();
+              }} />
+            </label>
+          </div>
+        </section>
+      </div>
+      <TabBar labels={labels} index={index} progress={progress} badges={[unread, incoming, 0, 0, 0]} onSelect={select} onProgress={setProgress} />
+    </div>
+  );
+}

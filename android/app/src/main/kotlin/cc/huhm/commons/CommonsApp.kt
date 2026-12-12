@@ -1,0 +1,35 @@
+package cc.huhm.commons
+
+import android.app.Application
+import android.content.Context
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import okhttp3.OkHttpClient
+
+class CommonsApp : Application(), ImageLoaderFactory {
+    lateinit var api: Api
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        api = Api(this)
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val token = api.token
+            val req = if (token.isNullOrBlank()) chain.request()
+            else chain.request().newBuilder().header("Authorization", "Bearer $token").build()
+            chain.proceed(req)
+        }.build()
+        return ImageLoader.Builder(this).okHttpClient(client).crossfade(true).build()
+    }
+}
+
+fun Context.tr(key: String): String {
+    val name = key.replace('.', '_')
+    val id = resources.getIdentifier(name, "string", packageName)
+    return if (id == 0) key else getString(id)
+}
+
+val Context.commonsApp: CommonsApp get() = applicationContext as CommonsApp

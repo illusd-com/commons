@@ -1,0 +1,151 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { createClient, type Client, type InArgs } from '@libsql/client';
+import { SCHEMA } from './schema';
+import type { Env } from './types';
+
+export function openDatabase(env: Env): Client {
+  const url = env.TURSO_DATABASE_URL || 'file:.data/commons.db';
+  if (!url || url === ':memory:' || url.startsWith('file:')) {
+    if (url.startsWith('file:')) {
+      const path = url.slice('file:'.length);
+      if (path && !path.includes('?')) mkdirSync(dirname(path), { recursive: true });
+    }
+    return createClient({ url: url || ':memory:' });
+  }
+  return createClient({ url, authToken: env.TURSO_AUTH_TOKEN });
+}
+
+let migrated: WeakSet<Client> | null = null;
+
+export async function ensureSchema(db: Client): Promise<void> {
+  migrated ??= new WeakSet();
+  if (migrated.has(db)) return;
+  for (const sql of SCHEMA) {
+    await db.execute(sql);
+  }
+  await db.execute(`INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('commons', 0)`);
+  await db.execute(`INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('splinklez', 0)`);
+  await seedStickers(db);
+  await seedSplinklez(db);
+  await seedCommons(db);
+  migrated.add(db);
+}
+
+export async function q<T = Record<string, unknown>>(db: Client, sql: string, args: InArgs = []): Promise<T[]> {
+  const rs = await db.execute({ sql, args });
+  return rs.rows as unknown as T[];
+}
+
+export async function one<T = Record<string, unknown>>(db: Client, sql: string, args: InArgs = []): Promise<T | null> {
+  const rows = await q<T>(db, sql, args);
+  return rows[0] ?? null;
+}
+
+function arg(value: unknown): string | number | bigint | Uint8Array | null {
+  if (value == null) return null;
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint') return value;
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  if (value instanceof Uint8Array) return value;
+  return null;
+}
+
+export async function run(db: Client, sql: string, args: unknown[] = []): Promise<void> {
+  await db.execute({ sql, args: args.map(arg) });
+}
+
+const COUNTIES: [string, string][] = [
+  ['tw-01', '臺北市'], ['tw-02', '新北市'], ['tw-03', '基隆市'], ['tw-04', '桃園市'],
+  ['tw-05', '新竹市'], ['tw-06', '新竹縣'], ['tw-07', '苗栗縣'], ['tw-08', '臺中市'],
+  ['tw-09', '彰化縣'], ['tw-10', '南投縣'], ['tw-11', '雲林縣'], ['tw-12', '嘉義市'],
+  ['tw-13', '嘉義縣'], ['tw-14', '臺南市'], ['tw-15', '高雄市'], ['tw-16', '屏東縣'],
+  ['tw-17', '宜蘭縣'], ['tw-18', '花蓮縣'], ['tw-19', '臺東縣'], ['tw-20', '澎湖縣'],
+  ['tw-21', '金門縣'], ['tw-22', '連江縣'],
+];
+
+const SPECIALS: [string, string, string][] = [
+  ['minecraft', 'MINECRAFT Commons', 'games'],
+  ['roblox', 'Roblox Commons', 'games'],
+  ['code', 'Code Commons', 'tech'],
+  ['taiwan', 'Taiwan Commons', 'life'],
+];
+
+async function seedSplinklez(db: Client): Promise<void> {
+  const now = Date.now();
+  for (const [id, name] of COUNTIES) {
+    await db.execute({
+      sql: `INSERT OR IGNORE INTO communities (realm, id, kind, name, description, county, status, join_policy, created_at)
+            VALUES ('splinklez', ?, 'county', ?, ?, ?, 'active', 'open', ?)`,
+      args: [id, `${name} Commons`, name, id, now],
+    });
+    await db.execute({
+      sql: `INSERT OR IGNORE INTO rooms (realm, id, type, community_id, name, status, created_at)
+            VALUES ('splinklez', ?, 'community', ?, ?, 'active', ?)`,
+      args: [id, id, `${name} Commons`, now],
+    });
+  }
+  for (const [id, name, category] of SPECIALS) {
+    await db.execute({
+      sql: `INSERT OR IGNORE INTO communities (realm, id, kind, name, category, status, join_policy, created_at)
+            VALUES ('splinklez', ?, 'special', ?, ?, 'active', 'open', ?)`,
+      args: [id, name, category, now],
+    });
+    await db.execute({
+      sql: `INSERT OR IGNORE INTO rooms (realm, id, type, community_id, name, status, created_at)
+            VALUES ('splinklez', ?, 'community', ?, ?, 'active', ?)`,
+      args: [id, id, name, now],
+    });
+  }
+}
+
+async function seedCommons(db: Client): Promise<void> {
+  const existing = await one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM communities WHERE realm = 'commons'`);
+  if (Number(existing?.n ?? 0) > 0) return;
+  const now = Date.now();
+  const starters: [string, string, string, string][] = [
+    ['commons-general', 'Commons', 'life', 'A quiet room for anyone who just arrived.'],
+    ['commons-language', 'Language table', 'language', 'Practice a language with people who answer.'],
+    ['commons-makers', 'Makers', 'tech', 'What people are building, in their own words.'],
+  ];
+  for (const [id, name, category, description] of starters) {
+    await db.execute({
+      sql: `INSERT INTO communities (realm, id, kind, name, description, category, status, join_policy, created_at)
+            VALUES ('commons', ?, 'public', ?, ?, ?, 'active', 'open', ?)`,
+      args: [id, name, description, category, now],
+    });
+    await db.execute({
+      sql: `INSERT INTO rooms (realm, id, type, community_id, name, topic, status, created_at)
+            VALUES ('commons', ?, 'community', ?, 'General', ?, 'active', ?)`,
+      args: [`${id}-general`, id, 'General', now],
+    });
+  }
+}
+
+async function seedStickers(db: Client): Promise<void> {
+  const packs = [
+    {
+      id: 'pebbles',
+      name: { 'zh-Hant': '石子', en: 'Pebbles', ja: '小石', 'zh-Hans': '石子', ko: '조약돌' },
+      stickers: ['wave', 'yes', 'no', 'sun', 'rain', 'heart', 'sleep', 'spark'],
+    },
+    {
+      id: 'ink',
+      name: { 'zh-Hant': '墨', en: 'Ink', ja: '墨', 'zh-Hans': '墨', ko: '먹' },
+      stickers: ['brush', 'seal', 'leaf', 'moon', 'fish', 'boat', 'tea', 'star'],
+    },
+  ];
+  for (const [i, pack] of packs.entries()) {
+    await db.execute({
+      sql: `INSERT OR IGNORE INTO sticker_packs (id, name_i18n, sort) VALUES (?, ?, ?)`,
+      args: [pack.id, JSON.stringify(pack.name), i],
+    });
+    for (const [s, sticker] of pack.stickers.entries()) {
+      await db.execute({
+        sql: `INSERT OR IGNORE INTO stickers (pack_id, id, media_key, alt_i18n, sort) VALUES (?, ?, ?, ?, ?)`,
+        args: [pack.id, sticker, `/stickers/${pack.id}-${sticker}.svg`, JSON.stringify({ en: sticker }), s],
+      });
+    }
+  }
+}
+
+export const COUNTIES_LIST = COUNTIES;

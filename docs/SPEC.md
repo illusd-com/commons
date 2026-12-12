@@ -84,7 +84,7 @@ settings can differ between the standalone app and Splinklez.
 - **Friend groups**: create a group from friends, invite, leave, group name/photo, group owner/admins, announcements, up to ~500 members.
 - **Large public communities** (LINE 社群-like): discoverable, join by link/QR or open join, optional approval,
   multiple **chat rooms / channels** inside one community (e.g. 閒聊, 公告, topic rooms), community admins/mods,
-  member list, rules, announcements, community invite links, max members configurable (default 5,000).
+  member list, rules, announcements, **polls**, **events** (with RSVP), community invite links, max members configurable (default 5,000).
   Existing "channels" become rooms inside a community; county/special channels in \`splinklez\` are modelled as rooms of
   system communities (see §5).
 - **Photos**: send images in any chat/room; client-side downscale (max 2048 px) and re-encode to strip EXIF/GPS;
@@ -105,25 +105,28 @@ settings can differ between the standalone app and Splinklez.
 
 ## 4. Screens and navigation
 
-### 4.1 Primary navigation: swipe up from the bottom (owner's reference video)
-There is **no fixed bottom tab bar**. Navigation opens by **swiping up from the bottom of the screen**, like the Claude mobile app:
+### 4.1 Primary navigation: floating liquid-glass tab bar (owner-approved)
 
-- A small **handle / bar** sits at the bottom edge (above the system gesture inset; respect \`WindowInsets\` /
-  \`env(safe-area-inset-bottom)\`). Dragging it upward reveals the navigation as a **sheet**.
-- The sheet **follows the finger 1:1**, uses **spring physics**, **velocity-based snap** (a fast flick opens/closes
-  regardless of distance; otherwise snap to the nearest detent by position), and **rubber-banding** when pulled past
-  fully open or fully closed.
-- Detents: closed (handle only) → open (sheet ≈ 45–60 % height). Swipe down on the sheet, tap the scrim, or Back closes it.
-- Sheet contents: **Chats** (DMs + groups), **Friends**, **Communities**, **Notifications**, **Me/Settings**, plus unread badges.
-  In realm \`splinklez\` the same sheet shows the Splinklez-customized entries (my county channel, Splinklez 特設).
-- Must not fight the system back gesture or the chat composer: the drag zone is only the bottom handle strip
-  (~24–32 dp tall, full width); message lists keep normal scrolling.
-- Accessibility: the handle is a button too (tap to open), labelled in the current language; keyboard focus order works on web.
-- **Android**: Compose \`AnchoredDraggableState\`/\`Modifier.anchoredDraggable\` (or \`draggable\` + \`Animatable\`) with
-  \`spring()\` and velocity thresholds; predictive back closes the sheet.
-- **PWA**: Pointer Events (\`pointerdown/move/up/cancel\`, \`setPointerCapture\`), velocity from recent samples,
-  spring via requestAnimationFrame (or Motion for React, already used by Splinklez); \`touch-action: none\` on the handle only.
-- Reduced motion: sheet still works, springs become short fades/eases.
+The earlier swipe-up sheet is **not** the navigation. The owner approved a floating liquid-glass bottom tab bar
+(from a demo) and that behaviour replaces this section.
+
+- A **pill** sits above the system gesture inset (\`WindowInsets\` / \`env(safe-area-inset-bottom)\`), about **66px** tall,
+  inset from the left and right edges. The surface is liquid glass (refraction, blur, specular highlight, edge light).
+- Tabs, in order: **Chats**, **Friends**, **Communities**, **Discover**, **Me**. Unread badges sit on Chats and Friends.
+  Notifications are a screen opened from Me (and from a header control), not a fifth tab.
+  Realm \`splinklez\` uses the same five tabs; county and 特設 communities appear inside Communities.
+- A **sliding pill indicator** marks the active tab. Tapping a tab springs the pill there (spring physics, slight overshoot).
+  While it moves, the pill **stretches** along its travel and **squashes** slightly with velocity.
+- Press and drag along the bar: the pill follows the finger, **rubber-banding** past the two ends. On release it snaps to the
+  nearest tab using a velocity projection. Android plays a light haptic as the selection changes.
+- The five top-level pages also **swipe horizontally**. The pill tracks swipe progress continuously, including the stretch.
+- The active icon and label animate in. No blue focus rectangle and no tap-highlight box.
+  Web: \`-webkit-tap-highlight-color: transparent\`, and a subtle \`:focus-visible\` ring for keyboard users.
+  Android: custom indication, not the default ripple rectangle.
+- Chat lists and message lists scroll normally. The bar does not steal vertical scrolling. Predictive back on Android
+  pops the screen stack; it does not fight the horizontal page swipe.
+- Accessibility: the bar is a \`tablist\`; each tab is a \`tab\` with a name in the current language. Keyboard users can move
+  between tabs. Reduced motion: the pill still changes tabs, without stretch or overshoot (a short ease).
 
 ### 4.2 Screen list
 1. **Sign in** — Google sign-in only. Short intro in the chosen language.
@@ -132,7 +135,7 @@ There is **no fixed bottom tab bar**. Navigation opens by **swiping up from the 
 4. **Chat room** (DM / group / community room) — messages, composer (text, photo, sticker, voice), reply, reactions, long-press menu.
 5. **Friends** — friends list, requests (incoming/outgoing), add friend (ID / QR / link / my QR), blocked.
 6. **Communities** — joined communities; discover public communities; create (or request) a community.
-7. **Community home** — rooms list, announcements, members, rules, invite.
+7. **Community home** — rooms list, announcements, polls, events, members, rules, invite.
 8. **Profile** — own profile, QR code, privacy.
 9. **Settings** — language, theme, notifications, privacy, blocked, data export, delete account, about.
 10. **Admin / moderation** — reports queue, mutes, bans, roles, requests, suspended users, audit log; realm switch for global Admin.
@@ -348,6 +351,28 @@ CREATE TABLE push_subscriptions (
 CREATE TABLE sticker_packs (id TEXT PRIMARY KEY, name_i18n TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE stickers (pack_id TEXT NOT NULL, id TEXT NOT NULL, media_key TEXT NOT NULL, alt_i18n TEXT, sort INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (pack_id, id));
+
+-- Polls and events belong to a community (and a poll may also post into a room).
+CREATE TABLE polls (
+  realm TEXT NOT NULL, id TEXT NOT NULL, community_id TEXT NOT NULL, room_id TEXT, message_id TEXT,
+  question TEXT NOT NULL, options_json TEXT NOT NULL, multiple INTEGER NOT NULL DEFAULT 0,
+  closes_at INTEGER, created_by TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY (realm, id)
+);
+CREATE TABLE poll_votes (
+  realm TEXT NOT NULL, poll_id TEXT NOT NULL, identity_id TEXT NOT NULL, option_index INTEGER NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY (realm, poll_id, identity_id, option_index)
+);
+CREATE TABLE events (
+  realm TEXT NOT NULL, id TEXT NOT NULL, community_id TEXT NOT NULL,
+  title TEXT NOT NULL, body TEXT, place TEXT, starts_at INTEGER NOT NULL, ends_at INTEGER,
+  created_by TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY (realm, id)
+);
+CREATE TABLE event_rsvps (
+  realm TEXT NOT NULL, event_id TEXT NOT NULL, identity_id TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY (realm, event_id, identity_id)
+);
 \`\`\`
 
 Notes
@@ -476,15 +501,20 @@ Direction: **minimal**. Calm, lots of whitespace, one accent colour, clear type 
 ### 10.1 How the three repositories apply
 | Repo | What it is | Platform | Use in Commons |
 |---|---|---|---|
-| [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) | Liquid Glass UI: copy-paste **React** glass components drawn in **WebGL2** (buttons, tabs, cards, menus, dialogs, search, toasts, inputs…). MIT. Its skill says: install/copy the files verbatim, never re-implement or port the shader; customise only via props, \`className\`, \`--glass-tint\`. Needs React 19 + Tailwind v4. | **Web / PWA only** | PWA: the swipe-up navigation sheet surface, composer buttons, segmented controls (\`GlassTabs\`), dialogs (\`GlassDialog\`), toasts (\`GlassToaster\`), search (\`GlassSearch\`). Keep it sparse to stay minimal and to limit WebGL contexts on phones. Provide a plain translucent fallback when WebGL2 is unavailable or reduced motion is on. **Android**: not available; recreate a restrained equivalent natively (blur behind sheet where supported — \`RenderEffect\` on Android 12+, translucent scrim below) that matches the PWA look. Do not port the WebGL engine. |
-| [floschu/distortion-waves](https://github.com/floschu/distortion-waves) | Compose Multiplatform port of Jakub Antalik's Distortion Waves: a colourful wave that carries one screen into the next, opening from the touched element (\`distortionWaveSource()\`). Maven Central \`at.florianschuster.distortionwaves:distortion-waves\`. MIT. The wave needs **Android 13+**; below that, and with reduced motion, it falls back to a crossfade. | **Android (Compose)** | Screen-to-screen transitions for key moments: sign-in → home, opening a community, sending a friend request confirmation. Use sparingly (minimal style). PWA: use the original React version from libraries.dev ("Distortion Waves") for the same moments, or a simple fade if not wanted. |
+| [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) | Liquid Glass UI: copy-paste **React** glass components drawn in **WebGL2** (buttons, tabs, cards, menus, dialogs, search, toasts, inputs…). MIT. Its skill says: install/copy the files verbatim, never re-implement or port the shader; customise only via props, \`className\`, \`--glass-tint\`. Needs React 19 + Tailwind v4. | **Web / PWA only** | PWA: the floating tab bar and its sliding pill, composer controls, dialogs and search. The WebGL2 engine is copied verbatim. Keep glass sparse so phones do not open many contexts. Without WebGL2 the components keep their CSS look. **Android**: a native equivalent (refraction, specular, blur, edge light) with \`RenderEffect\` / AGSL on Android 13+, and a blur or translucent fallback below. |
+| [floschu/distortion-waves](https://github.com/floschu/distortion-waves) | Compose Multiplatform port of Jakub Antalik's Distortion Waves: a colourful wave that carries one screen into the next, opening from the touched element (\`distortionWaveSource()\`). MIT. The wave needs **Android 13+**; below that, and with reduced motion, it falls back to a crossfade. | **Android (Compose) and the PWA** | Screen transitions, the splash and touch ripples. Android runs the library's AGSL shaders. The PWA runs the same field, lens and band shaders in WebGL2. Below Android 13, and with reduced motion, both fall back to a crossfade. |
 | [leonxlnx/taste-skill](https://github.com/leonxlnx/taste-skill) | An **agent skill** (not a UI library) for building non-generic, professional web pages: plain copy, one design system, equal edges, real product UI, quiet micro-interactions, checker + finish gate in a real browser. MIT. Aimed at landing/company pages. | Tooling for the coding agent (web) | Install it for the coding agent and apply its craft rules to the **Commons landing/sign-in/help pages** and to the app's visual system: one token set (colour, type, spacing, radius), consistent alignment, quiet hover/press micro-interactions, real UI instead of mockups, copy in each language that reads naturally. Its landing-page rules (one section per screen, hero layouts) apply only to marketing pages, not chat screens. Run its checker on the web pages before release. |
 
-### 10.2 Motion
-- Real spring animations (sheet, message send, reactions). Respect reduced motion.
+### 10.2 Typography
+UI, body and headings use **Inter Tight**. Accent words inside large headlines use **Instrument Serif Italic**.
+CJK text uses **Noto Sans CJK**, picking Traditional Chinese, Simplified Chinese, Japanese or Korean from the active locale.
+All three families are OFL. The PWA self-hosts them with \`next/font\`. The Android app bundles the same files under \`res/font\`.
+
+### 10.3 Motion
+- Real spring animations (tab pill, message send, reactions, screen transitions). Respect reduced motion.
 - No blue focus rectangle on tap (owner disliked this in TaTa): remove the tap highlight (\`-webkit-tap-highlight-color: transparent\`) but keep a visible \`:focus-visible\` ring for keyboard users.
 
-### 10.3 i18n
+### 10.4 i18n
 - Locales: \`zh-Hant\` (default and fallback), \`en\`, \`ja\`, \`zh-Hans\`, \`ko\`.
 - Pick language: saved profile locale → device/browser language → \`zh-Hant\`. Changeable in Settings.
 - All UI strings, push texts, system messages, rules, errors, emails in message catalogs (\`messages/<locale>.json\` web; \`strings.xml\` per locale Android). User content is not translated.
@@ -505,7 +535,7 @@ Direction: **minimal**. Calm, lots of whitespace, one accent colour, clear type 
 ## 12. Milestones (suggested)
 1. Commons API + DB schema + auth (standalone Google + S2S), realm isolation tests.
 2. Migrate Communityeom data into realm \`splinklez\` (copy, verify counts).
-3. PWA: chats, friends, communities, swipe-up navigation, i18n.
+3. PWA: chats, friends, communities, floating tab bar, i18n.
 4. Android app with identical features.
 5. Switch Splinklez website + Android proxy to Commons; rename UI to Commons.
 6. Media, voice, stickers, push, realtime polish.
