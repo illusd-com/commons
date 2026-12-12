@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '@/components/commons/api';
+import { Icon, IconLink } from '@/components/commons/Icon';
 import { useLocale, useMe, type Me } from '@/components/commons/useCommons';
 
 export default function Settings() {
@@ -27,9 +28,9 @@ export default function Settings() {
   if (!profile) return <main className="app-scroll"><div className="skel" /></main>;
   return (
     <main className="app-scroll">
-      <a className="btn" href="/me">{t('common.back')}</a>
+      <IconLink href="/me" label={t('common.back')}><Icon name="back" /></IconLink>
       <h1>{t('me.settings')}</h1>
-      <section className="stack">
+      <section className="stack panel">
         <h2>{t('settings.theme')}</h2>
         <div className="row">
           {(['light', 'dark', 'system'] as const).map((item) => <button key={item} className="btn" onClick={() => theme(item)}>{t(`settings.${item}`)}</button>)}

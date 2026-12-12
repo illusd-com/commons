@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef } from 'react';
 import jsQR from 'jsqr';
+import { Icon, IconLink } from '@/components/commons/Icon';
 import { useLocale } from '@/components/commons/useCommons';
 
 export default function Scan() {
@@ -38,7 +39,7 @@ export default function Scan() {
   }, []);
   return (
     <main className="app-scroll">
-      <a className="btn" href="/friends">{t('common.back')}</a>
+      <IconLink href="/friends" label={t('common.back')}><Icon name="back" /></IconLink>
       <h1>{t('friends.scan')}</h1>
       <video ref={video} playsInline muted style={{ width: '100%', borderRadius: 20, background: '#111' }} />
     </main>

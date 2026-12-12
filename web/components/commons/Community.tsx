@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { Icon, IconLink } from './Icon';
 import { useLocale } from './useCommons';
 
 type Room = { id: string; name: string; topic: string };
@@ -33,11 +34,11 @@ export function Community({ id }: { id: string }) {
   }
   useEffect(() => { void load().catch(() => setData(null)); }, [id]);
 
-  if (!data) return <div className="app-scroll"><div className="skel" /><a href="/communities">{t('common.back')}</a></div>;
+  if (!data) return <div className="app-scroll"><IconLink href="/communities" label={t('common.back')}><Icon name="back" /></IconLink><div className="skel" /></div>;
   const joined = data.membership?.status === 'active';
   return (
     <div className="app-scroll" style={{ paddingBottom: 32 }}>
-      <a className="btn" href="/communities">{t('common.back')}</a>
+      <IconLink href="/communities" label={t('common.back')}><Icon name="back" /></IconLink>
       <h1 style={{ marginTop: 12 }}>{data.community.name}</h1>
       <p className="muted">{data.community.description}</p>
       {data.community.rules ? <div className="card"><h2>{t('communities.rules')}</h2><p>{data.community.rules}</p></div> : null}

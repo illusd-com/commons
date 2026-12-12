@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { api } from './api';
+import { Icon, IconButton, IconLink } from './Icon';
 import { mediaUrl, uploadImage, useLocale } from './useCommons';
 
 type Msg = {
@@ -21,20 +22,35 @@ type Msg = {
   meta: { stickerId?: string; preview?: { title?: string; url?: string }; waveform?: number[] } | null;
 };
 
+const QUICK = ['👍', '❤️', '😂'];
+
 export function ChatRoom({ id }: { id: string }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState('');
   const [reply, setReply] = useState<Msg | null>(null);
   const [menu, setMenu] = useState<Msg | null>(null);
   const [stickers, setStickers] = useState<{ id: string; src: string }[]>([]);
-  const [showStickers, setShowStickers] = useState(false);
+  const [attach, setAttach] = useState(false);
+  const [stickersOpen, setStickersOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [more, setMore] = useState(false);
   const [query, setQuery] = useState('');
   const [speed, setSpeed] = useState(1);
   const [viewer, setViewer] = useState<string | null>(null);
   const [me, setMe] = useState('');
+  const [title, setTitle] = useState('');
+  const [status, setStatus] = useState('');
+  const [communityId, setCommunityId] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const rec = useRef<MediaRecorder | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const msgsRef = useRef(msgs);
+  const olderLock = useRef(false);
+  const exhausted = useRef(false);
+  const stickBottom = useRef(true);
+  msgsRef.current = msgs;
 
   async function load() {
     const data = await api<{ messages: Msg[] }>(`/api/v1/rooms/${id}/messages`);
@@ -44,7 +60,16 @@ export function ChatRoom({ id }: { id: string }) {
   }
 
   useEffect(() => {
+    stickBottom.current = true;
+    exhausted.current = false;
     void api<{ identity: { id: string } }>('/api/v1/me').then((m) => setMe(m.identity.id));
+    void api<{ chats: { id: string; title: string; communityId?: string | null; peer?: { statusMessage?: string } | null }[] }>('/api/v1/chats').then((d) => {
+      const chat = d.chats.find((c) => c.id === id);
+      if (!chat) return;
+      setTitle(chat.title);
+      setStatus(chat.peer?.statusMessage || '');
+      setCommunityId(chat.communityId || null);
+    }).catch(() => undefined);
     void load();
     void api<{ packs: { stickers: { id: string; src: string }[] }[] }>('/api/v1/stickers').then((d) => setStickers(d.packs.flatMap((p) => p.stickers)));
     const ev = new EventSource('/api/v1/events');
@@ -54,11 +79,54 @@ export function ChatRoom({ id }: { id: string }) {
     return () => { ev.close(); window.clearInterval(poll); };
   }, [id]);
 
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !stickBottom.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [msgs]);
+
+  useEffect(() => {
+    const root = box.current;
+    const sentinel = root?.querySelector('[data-older]');
+    if (!root || !sentinel) return;
+    const io = new IntersectionObserver((entries) => {
+      if (!entries[0]?.isIntersecting) return;
+      void older();
+    }, { root, rootMargin: '120px' });
+    io.observe(sentinel);
+    return () => io.disconnect();
+  }, [id, msgs.length]);
+
+  async function older() {
+    const current = msgsRef.current;
+    const oldest = current[0];
+    if (!oldest || olderLock.current || exhausted.current) return;
+    olderLock.current = true;
+    stickBottom.current = false;
+    const el = box.current;
+    const prev = el?.scrollHeight || 0;
+    try {
+      const data = await api<{ messages: Msg[] }>(`/api/v1/rooms/${id}/messages?before=${oldest.seq}`);
+      const known = new Set(current.map((m) => m.id));
+      const fresh = data.messages.filter((m) => !known.has(m.id));
+      if (fresh.length === 0) exhausted.current = true;
+      else setMsgs((m) => [...fresh, ...m]);
+      requestAnimationFrame(() => {
+        if (el) el.scrollTop += el.scrollHeight - prev;
+      });
+    } finally {
+      olderLock.current = false;
+    }
+  }
+
   async function send(extra: Record<string, unknown> = {}) {
     const body = text;
     const replyTo = reply?.id;
     setText('');
     setReply(null);
+    setAttach(false);
+    setStickersOpen(false);
+    stickBottom.current = true;
     const optimistic: Msg = {
       id: `local-${Date.now()}`,
       senderId: me,
@@ -94,71 +162,170 @@ export function ChatRoom({ id }: { id: string }) {
     await load();
   }
 
+  async function recordDown(e: PointerEvent<HTMLButtonElement>) {
+    if (text.trim()) return;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const recoder = new MediaRecorder(stream);
+    const chunks: Blob[] = [];
+    recoder.ondataavailable = (ev) => chunks.push(ev.data);
+    recoder.onstop = async () => {
+      setRecording(false);
+      stream.getTracks().forEach((track) => track.stop());
+      const blob = new Blob(chunks, { type: recoder.mimeType || 'audio/webm' });
+      const created = await api<{ mediaId: string; uploadUrl: string }>('/api/v1/media/uploads', { method: 'POST', body: JSON.stringify({ kind: 'voice', mime: blob.type, size: blob.size }) });
+      await fetch(created.uploadUrl, { method: 'PUT', body: blob, headers: { 'content-type': blob.type } });
+      await api(`/api/v1/media/${created.mediaId}/complete`, { method: 'POST', body: JSON.stringify({ durationMs: 1000, waveform: [0.2, 0.5, 0.8, 0.4] }) });
+      await send({ kind: 'voice', mediaIds: [created.mediaId], body: '' });
+    };
+    rec.current = recoder;
+    recoder.start();
+    setRecording(true);
+    (e.currentTarget as HTMLButtonElement).dataset.rec = '1';
+  }
+
   const shown = query ? msgs.filter((m) => m.body.toLowerCase().includes(query.toLowerCase())) : msgs;
+  const ready = text.trim().length > 0;
+  const speedLabel = `${t('chat.speed')} ${speed}×`;
+  const initial = (title || t('tabs.chats')).slice(0, 1);
 
   return (
     <div className="chat">
-      <header>
-        <a className="btn" href="/chats">{t('common.back')}</a>
-        <strong style={{ flex: 1 }}>{t('tabs.chats')}</strong>
-        <input aria-label={t('chat.search')} placeholder={t('chat.search')} value={query} onChange={(e) => setQuery(e.target.value)} style={{ width: 140 }} />
+      <header className="chat-head glass">
+        <IconLink href="/chats" label={t('common.back')}><Icon name="back" /></IconLink>
+        {searching ? (
+          <input className="head-search" aria-label={t('chat.search')} placeholder={t('chat.search')} value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
+        ) : (
+          <div className="who">
+            <span className="avatar sm" aria-hidden>{initial}</span>
+            <span>
+              <strong>{title || t('tabs.chats')}</strong>
+              <em>{status}</em>
+            </span>
+          </div>
+        )}
+        {searching ? (
+          <IconButton label={t('common.close')} onClick={() => { setSearching(false); setQuery(''); }}><Icon name="close" /></IconButton>
+        ) : (
+          <>
+            <IconButton label={t('chat.search')} onClick={() => setSearching(true)}><Icon name="search" /></IconButton>
+            <IconButton label={t('common.more')} onClick={() => setMore((v) => !v)}><Icon name="more" /></IconButton>
+          </>
+        )}
+        {more && !searching ? (
+          <div className="pop glass">
+            <IconButton label={speedLabel} onClick={() => setSpeed((s) => (s === 1 ? 1.5 : s === 1.5 ? 2 : 1))}>
+              <Icon name="gauge" />
+            </IconButton>
+          </div>
+        ) : null}
       </header>
       <div className="messages" ref={box}>
-        <button className="btn" onClick={async () => {
-          const oldest = msgs[0];
-          if (!oldest) return;
-          const older = await api<{ messages: Msg[] }>(`/api/v1/rooms/${id}/messages?before=${oldest.seq}`);
-          setMsgs((m) => [...older.messages, ...m]);
-        }}>{t('chat.loadOlder')}</button>
-        {shown.map((m) => (
-          <article key={m.id} className={`bubble ${m.senderId === me ? 'mine' : ''} ${m.kind === 'sticker' ? 'sticker' : ''} ${m.kind === 'voice' ? 'voice' : ''} ${m.id.startsWith('local') ? 'just' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu(m); }}>
-            <div className="faint">{m.sender?.displayName}</div>
-            {m.replyTo ? <div className="faint">{t('chat.reply')}</div> : null}
-            {m.state === 'recalled' ? <em>{m.sender?.displayName} {t('chats.recalled')}</em> : null}
-            {m.state !== 'recalled' && m.kind === 'text' ? <p style={{ margin: 0 }}>{m.body}</p> : null}
-            {m.meta?.preview?.title ? <a href={m.meta.preview.url}>{m.meta.preview.title}</a> : null}
-            {m.meta?.stickerId ? <img alt={m.meta.stickerId} src={stickers.find((s) => s.id === m.meta?.stickerId)?.src || ''} width={96} height={96} /> : null}
-            {m.attachments.map((a) => <button key={a.mediaId} onClick={() => setViewer(mediaUrl(a.mediaId))}><img alt="" src={mediaUrl(a.mediaId)} style={{ maxWidth: 220, borderRadius: 12 }} /></button>)}
-            {m.kind === 'voice' ? <audio controls src={m.attachments[0] ? mediaUrl(m.attachments[0].mediaId) : ''} onPlay={(e) => { (e.target as HTMLAudioElement).playbackRate = speed; }} /> : null}
-            <div className="faint">{m.editedAt ? t('chat.edited') : ''} {new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
-            <div className="row">
-              {m.reactions.map((r) => <button key={r.emoji + r.identityId} onClick={() => api(`/api/v1/messages/${m.id}/reactions/${encodeURIComponent(r.emoji)}`, { method: 'DELETE' }).then(load)}>{r.emoji}</button>)}
-              {['👍', '❤️', '😂'].map((emoji) => <button key={emoji} onClick={() => api(`/api/v1/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`, { method: 'PUT' }).then(load)}>{emoji}</button>)}
+        <div data-older="" className="older-sentinel" />
+        {shown.map((m, i) => {
+          const prev = shown[i - 1];
+          const next = shown[i + 1];
+          const day = new Date(m.createdAt).toDateString();
+          const showDay = !prev || new Date(prev.createdAt).toDateString() !== day;
+          const mine = m.senderId === me;
+          const start = showDay || !prev || prev.senderId !== m.senderId;
+          const end = !next || next.senderId !== m.senderId || new Date(next.createdAt).toDateString() !== day;
+          const time = new Date(m.createdAt).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+          return (
+            <div key={m.id} className="msg-block">
+              {showDay ? <div className="day-line"><span>{new Date(m.createdAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })}</span></div> : null}
+              <article className={`msg ${mine ? 'mine' : 'in'} ${start ? 'start' : ''} ${end ? 'end' : ''} ${m.id.startsWith('local') ? 'just' : ''}`}>
+                {!mine && start ? <div className="sender">{m.sender?.displayName}</div> : null}
+                <div
+                  className={`bubble ${m.kind === 'sticker' ? 'sticker' : ''} ${m.kind === 'voice' ? 'voice' : ''}`}
+                  onContextMenu={(e) => { e.preventDefault(); setMenu(m); }}
+                >
+                  {m.replyTo ? <div className="faint">{t('chat.reply')}</div> : null}
+                  {m.state === 'recalled' ? <em>{m.sender?.displayName} {t('chats.recalled')}</em> : null}
+                  {m.state !== 'recalled' && m.kind === 'text' ? <p>{m.body}</p> : null}
+                  {m.meta?.preview?.title ? <a href={m.meta.preview.url}>{m.meta.preview.title}</a> : null}
+                  {m.meta?.stickerId ? <img alt={m.meta.stickerId} src={stickers.find((s) => s.id === m.meta?.stickerId)?.src || ''} width={96} height={96} /> : null}
+                  {m.attachments.map((a) => <button key={a.mediaId} className="shot" onClick={() => setViewer(mediaUrl(a.mediaId))}><img alt="" src={mediaUrl(a.mediaId)} /></button>)}
+                  {m.kind === 'voice' ? <audio controls src={m.attachments[0] ? mediaUrl(m.attachments[0].mediaId) : ''} onPlay={(e) => { (e.target as HTMLAudioElement).playbackRate = speed; }} /> : null}
+                </div>
+                <div className="under">
+                  {end ? <time dateTime={new Date(m.createdAt).toISOString()}>{m.editedAt ? `${t('chat.edited')} ` : ''}{time}</time> : null}
+                  <div className="reacts">
+                    {m.reactions.map((r) => (
+                      <button key={r.emoji + r.identityId} className="chip on" onClick={() => api(`/api/v1/messages/${m.id}/reactions/${encodeURIComponent(r.emoji)}`, { method: 'DELETE' }).then(load)}>{r.emoji}</button>
+                    ))}
+                    {QUICK.filter((emoji) => !m.reactions.some((r) => r.emoji === emoji)).map((emoji) => (
+                      <button key={emoji} className="chip" aria-label={emoji} title={emoji} onClick={() => api(`/api/v1/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`, { method: 'PUT' }).then(load)}>{emoji}</button>
+                    ))}
+                  </div>
+                </div>
+              </article>
             </div>
-          </article>
-        ))}
+          );
+        })}
       </div>
-      {reply ? <div className="faint" style={{ padding: '0 12px' }}>{t('chat.reply')}: {reply.body} <button onClick={() => setReply(null)}>{t('common.close')}</button></div> : null}
-      {showStickers ? <div className="row" style={{ overflow: 'auto', padding: 8 }}>{stickers.map((s) => <button key={s.id} onClick={() => { setShowStickers(false); void send({ kind: 'sticker', stickerId: s.id, body: '' }); }}><img alt={s.id} src={s.src} width={64} height={64} /></button>)}</div> : null}
-      <form className="composer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void send(); }}>
-        <label className="btn">{t('chats.photo')}<input hidden type="file" accept="image/*" multiple onChange={async (e) => {
-          const files = [...(e.target.files || [])];
-          const ids = [];
-          for (const file of files) ids.push(await uploadImage(file));
-          await send({ kind: 'image', mediaIds: ids, body: '' });
-        }} /></label>
-        <button type="button" className="btn" onClick={() => setShowStickers((v) => !v)}>{t('chats.sticker')}</button>
-        <button type="button" className="btn" onPointerDown={async (e) => {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const recoder = new MediaRecorder(stream);
-          const chunks: Blob[] = [];
-          recoder.ondataavailable = (ev) => chunks.push(ev.data);
-          recoder.onstop = async () => {
-            stream.getTracks().forEach((t) => t.stop());
-            const blob = new Blob(chunks, { type: recoder.mimeType || 'audio/webm' });
-            const created = await api<{ mediaId: string; uploadUrl: string }>('/api/v1/media/uploads', { method: 'POST', body: JSON.stringify({ kind: 'voice', mime: blob.type, size: blob.size }) });
-            await fetch(created.uploadUrl, { method: 'PUT', body: blob, headers: { 'content-type': blob.type } });
-            await api(`/api/v1/media/${created.mediaId}/complete`, { method: 'POST', body: JSON.stringify({ durationMs: 1000, waveform: [0.2, 0.5, 0.8, 0.4] }) });
-            await send({ kind: 'voice', mediaIds: [created.mediaId], body: '' });
-          };
-          rec.current = recoder;
-          recoder.start();
-          (e.currentTarget as HTMLButtonElement).dataset.rec = '1';
-        }} onPointerUp={() => rec.current?.stop()} onPointerLeave={() => { if (rec.current?.state === 'recording') rec.current.stop(); }}>{t('chat.holdToRecord')}</button>
-        <button type="button" className="btn" onClick={() => setSpeed((s) => (s === 1 ? 1.5 : s === 1.5 ? 2 : 1))}>{speed}×</button>
-        <textarea aria-label={t('chat.placeholder')} placeholder={t('chat.placeholder')} value={text} rows={1} onChange={(e) => { setText(e.target.value); void api(`/api/v1/rooms/${id}/typing`, { method: 'POST', body: '{}' }); void api(`/api/v1/rooms/${id}/prefs`, { method: 'POST', body: JSON.stringify({ draft: e.target.value }) }); }} />
-        <button className="btn primary" type="submit">{t('common.send')}</button>
-      </form>
+      {reply ? (
+        <div className="reply-bar">
+          <span>{t('chat.reply')}: {reply.body}</span>
+          <IconButton label={t('common.close')} onClick={() => setReply(null)}><Icon name="close" size={18} /></IconButton>
+        </div>
+      ) : null}
+      <div className="composer-dock">
+        {attach ? (
+          <div className="attach-sheet glass">
+            <IconButton label={t('chats.photo')} onClick={() => fileRef.current?.click()}><Icon name="photo" /></IconButton>
+            <IconButton label={t('chats.sticker')} onClick={() => setStickersOpen((v) => !v)}><Icon name="sticker" /></IconButton>
+            <IconButton label={t('communities.polls')} onClick={async () => {
+              if (!communityId) return;
+              const question = window.prompt(t('communities.question'));
+              if (!question) return;
+              await api(`/api/v1/communities/${communityId}/polls`, { method: 'POST', body: JSON.stringify({ question, options: ['Yes', 'No'], roomId: id }) });
+              setAttach(false);
+            }}><Icon name="poll" /></IconButton>
+            <IconButton label={t('communities.events')} onClick={async () => {
+              if (!communityId) return;
+              const eventTitle = window.prompt(t('communities.eventTitle'));
+              if (!eventTitle) return;
+              await api(`/api/v1/communities/${communityId}/events`, { method: 'POST', body: JSON.stringify({ title: eventTitle, place: '', body: eventTitle, startsAt: Date.now() + 86400000 }) });
+              setAttach(false);
+            }}><Icon name="event" /></IconButton>
+          </div>
+        ) : null}
+        {stickersOpen ? (
+          <div className="sticker-row glass">
+            {stickers.map((s) => (
+              <button key={s.id} type="button" className="sticker-pick" onClick={() => { setStickersOpen(false); setAttach(false); void send({ kind: 'sticker', stickerId: s.id, body: '' }); }}>
+                <img alt={s.id} src={s.src} width={56} height={56} />
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <form className="composer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void send(); }}>
+          <input ref={fileRef} hidden type="file" accept="image/*" multiple onChange={async (e) => {
+            const files = [...(e.target.files || [])];
+            const ids = [];
+            for (const file of files) ids.push(await uploadImage(file));
+            if (ids.length) await send({ kind: 'image', mediaIds: ids, body: '' });
+            e.target.value = '';
+          }} />
+          <IconButton className={attach ? 'open' : ''} label={attach ? t('common.close') : t('chat.attach')} onClick={() => { setAttach((v) => !v); setStickersOpen(false); }}>
+            <Icon name="plus" />
+          </IconButton>
+          <textarea aria-label={t('chat.placeholder')} placeholder={t('chat.placeholder')} value={text} rows={1} onChange={(e) => { setText(e.target.value); void api(`/api/v1/rooms/${id}/typing`, { method: 'POST', body: '{}' }); void api(`/api/v1/rooms/${id}/prefs`, { method: 'POST', body: JSON.stringify({ draft: e.target.value }) }); }} />
+          <button
+            className={`send-swap${ready ? ' ready' : ''}${recording ? ' recording' : ''}`}
+            type={ready ? 'submit' : 'button'}
+            aria-label={ready ? t('common.send') : t('chat.holdToRecord')}
+            title={ready ? t('common.send') : t('chat.holdToRecord')}
+            onPointerDown={ready ? undefined : (e) => void recordDown(e)}
+            onPointerUp={() => rec.current?.stop()}
+            onPointerLeave={() => { if (rec.current?.state === 'recording') rec.current.stop(); }}
+          >
+            <span className="swap mic"><Icon name="mic" size={20} /></span>
+            <span className="swap arrow"><Icon name="send" size={18} /></span>
+            <span className="sr-only">{ready ? t('common.send') : t('chat.holdToRecord')}</span>
+          </button>
+        </form>
+      </div>
       {menu ? (
         <div className="menu" onClick={() => setMenu(null)}>
           <div className="sheet" onClick={(e) => e.stopPropagation()}>

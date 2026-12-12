@@ -11,6 +11,8 @@
   <string name="common_send">보내기</string>
   <string name="common_search">검색</string>
   <string name="common_back">뒤로</string>
+  <string name="common_more">더보기</string>
+  <string name="chat_attach">첨부</string>
   <string name="common_close">닫기</string>
   <string name="common_done">완료</string>
   <string name="common_error">문제가 생겼습니다</string>

@@ -11,6 +11,8 @@
   <string name="common_send">Send</string>
   <string name="common_search">Search</string>
   <string name="common_back">Back</string>
+  <string name="common_more">More</string>
+  <string name="chat_attach">Attach</string>
   <string name="common_close">Close</string>
   <string name="common_done">Done</string>
   <string name="common_error">Something went wrong</string>

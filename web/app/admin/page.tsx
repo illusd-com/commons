@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api } from '@/components/commons/api';
+import { Icon, IconLink } from '@/components/commons/Icon';
 import { useLocale, useMe } from '@/components/commons/useCommons';
 
 export default function Admin() {
@@ -17,7 +18,7 @@ export default function Admin() {
   const rows = (data[scope] || data.reports || []) as Record<string, unknown>[];
   return (
     <main className="app-scroll">
-      <a className="btn" href="/me">{t('common.back')}</a>
+      <IconLink href="/me" label={t('common.back')}><Icon name="back" /></IconLink>
       <h1>{t('admin.title')}</h1>
       <div className="row">
         <label>{t('admin.realm')}<select value={realm} onChange={(e) => setRealm(e.target.value)}><option value="commons">commons</option><option value="splinklez">splinklez</option></select></label>

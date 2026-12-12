@@ -5,9 +5,12 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +29,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +48,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
@@ -333,21 +338,34 @@ private fun JsonList(title: String, empty: String?, rows: List<JSONObject>, onCl
         if (rows.isEmpty() && empty != null) item { Text(empty, modifier = Modifier.padding(top = 12.dp)) }
         items(rows, key = { it.optString("id") }) { row ->
             val title = row.optString("title").ifBlank { row.optString("name") }
-            Row(
-                Modifier.fillMaxWidth().clickable { onClick(row) }.padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    Modifier.size(48.dp).clip(CircleShape).background(avatarTone(title)),
-                    contentAlignment = Alignment.Center,
-                ) { Text(title.take(1), color = Color.White, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold) }
-                Column(Modifier.weight(1f)) {
-                    Text(title, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
-                    Text(row.optJSONObject("lastMessage")?.optString("body").orEmpty(), color = LocalPalette.current.mute, fontSize = 14.sp, maxLines = 1)
+            Column {
+                Row(
+                    Modifier.fillMaxWidth().clickable { onClick(row) }.padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        Modifier.size(48.dp).clip(CircleShape).background(avatarTone(title)),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(title.take(1), color = Color.White, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold) }
+                    Column(Modifier.weight(1f)) {
+                        Text(title, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
+                        Text(row.optJSONObject("lastMessage")?.optString("body").orEmpty(), color = LocalPalette.current.mute, fontSize = 14.sp, maxLines = 1)
+                    }
                 }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.ink.copy(alpha = 0.08f)))
             }
         }
+    }
+}
+
+@Composable
+private fun Glyph(icon: Int, label: String, tint: Color = commonsInk(), bg: Color = Color.Transparent, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).background(bg).clickable(MutableInteractionSource(), null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painterResource(icon), contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -357,46 +375,138 @@ private fun Chat(nav: NavHostController, id: String) {
     var messages by remember { mutableStateOf(listOf<JSONObject>()) }
     var text by remember { mutableStateOf("") }
     var meId by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var attach by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val ready = text.isNotBlank()
+    val swap = animateFloatAsState(if (ready) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 420f), label = "send")
     LaunchedEffect(id) {
         val api = context.commonsApp.api
         meId = withContext(Dispatchers.IO) { api.get("/api/v1/me").optJSONObject("identity")?.optString("id").orEmpty() }
+        val chat = withContext(Dispatchers.IO) { api.get("/api/v1/chats").arr("chats").find { it.optString("id") == id } }
+        title = chat?.optString("title").orEmpty()
+        status = chat?.optJSONObject("peer")?.optString("statusMessage").orEmpty()
         messages = withContext(Dispatchers.IO) { api.get("/api/v1/rooms/$id/messages").arr("messages") }
     }
+    val shown = if (query.isBlank()) messages else messages.filter { it.optString("body").contains(query, ignoreCase = true) }
     Column(Modifier.fillMaxSize().background(commonsPaper())) {
-        Text(context.tr("common.back"), modifier = Modifier.padding(16.dp).clickable { nav.popBackStack() }, color = commonsInk(), fontFamily = commonsSans())
-        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-            items(messages, key = { it.optString("id") }) { msg ->
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Glyph(R.drawable.ic_chevron_left, context.tr("common.back")) { nav.popBackStack() }
+            if (searching) {
+                BasicTextField(
+                    query,
+                    { query = it },
+                    modifier = Modifier.weight(1f),
+                    textStyle = TextStyle(fontFamily = commonsSans(), color = commonsInk(), fontSize = 16.sp),
+                )
+            } else {
+                Box(Modifier.size(36.dp).clip(CircleShape).background(avatarTone(title.ifBlank { "C" })), contentAlignment = Alignment.Center) {
+                    Text(title.take(1), color = Color.White, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(title.ifBlank { context.tr("tabs.chats") }, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, letterSpacing = (-0.3).sp)
+                    if (status.isNotEmpty()) Text(status, color = LocalPalette.current.mute, fontSize = 12.sp, maxLines = 1)
+                }
+            }
+            if (searching) {
+                Glyph(R.drawable.ic_plus, context.tr("common.close")) { searching = false; query = "" }
+            } else {
+                Glyph(R.drawable.ic_search, context.tr("chat.search")) { searching = true }
+                Glyph(R.drawable.ic_more, context.tr("common.more")) { }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(commonsInk().copy(alpha = 0.08f)))
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 8.dp)) {
+            items(shown.size, key = { shown[it].optString("id") }) { index ->
+                val msg = shown[index]
                 val mine = meId.isNotEmpty() && msg.optString("senderId") == meId
+                val prev = shown.getOrNull(index - 1)
+                val next = shown.getOrNull(index + 1)
+                val start = prev == null || prev.optString("senderId") != msg.optString("senderId")
+                val end = next == null || next.optString("senderId") != msg.optString("senderId")
                 val body = if (msg.optString("state") == "recalled") context.tr("chats.recalled") else msg.optString("body")
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                val shape = if (mine) {
+                    RoundedCornerShape(topStart = 20.dp, topEnd = if (start) 20.dp else 8.dp, bottomEnd = if (end) 6.dp else 8.dp, bottomStart = 20.dp)
+                } else {
+                    RoundedCornerShape(topStart = if (start) 20.dp else 8.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = if (end) 6.dp else 8.dp)
+                }
+                Column(Modifier.fillMaxWidth().padding(top = if (start) 10.dp else 2.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+                    if (!mine && start) {
+                        Text(msg.optJSONObject("sender")?.optString("displayName").orEmpty(), color = LocalPalette.current.mute, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+                    }
                     Text(
                         body,
-                        modifier = Modifier
-                            .fillMaxWidth(0.78f)
-                            .background(if (mine) commonsInk() else commonsSurface(), RoundedCornerShape(22.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(0.78f).background(if (mine) commonsInk() else commonsSurface(), shape).padding(horizontal = 14.dp, vertical = 10.dp),
                         fontFamily = commonsSans(),
                         color = if (mine) LocalPalette.current.onInk else commonsInk(),
+                        fontSize = 15.sp,
                     )
+                    if (end) {
+                        Text(
+                            DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(msg.optLong("createdAt"))),
+                            color = LocalPalette.current.mute,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
         }
+        if (attach) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    R.drawable.ic_image to context.tr("chats.photo"),
+                    R.drawable.ic_sticker to context.tr("chats.sticker"),
+                    R.drawable.ic_poll to context.tr("communities.polls"),
+                    R.drawable.ic_event to context.tr("communities.events"),
+                ).forEach { (icon, label) -> Glyph(icon, label, onClick = { attach = false }) }
+            }
+        }
         Row(
-            Modifier.padding(12.dp).clip(RoundedCornerShape(28.dp)).background(commonsSurface()).padding(8.dp),
+            Modifier.padding(12.dp).clip(RoundedCornerShape(28.dp)).background(commonsSurface()).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BasicTextField(text, { text = it }, modifier = Modifier.weight(1f).padding(12.dp), textStyle = TextStyle(fontFamily = commonsSans(), color = commonsInk(), fontSize = 16.sp))
-            InkButton(onClick = {
-                val body = text
-                text = ""
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        context.commonsApp.api.post("/api/v1/rooms/$id/messages", JSONObject().put("kind", "text").put("body", body).put("clientMsgId", java.util.UUID.randomUUID().toString()))
+            Box(Modifier.graphicsLayer { rotationZ = if (attach) 45f else 0f }) {
+                Glyph(R.drawable.ic_plus, context.tr("chat.attach")) { attach = !attach }
+            }
+            BasicTextField(
+                text,
+                { text = it },
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp),
+                textStyle = TextStyle(fontFamily = commonsSans(), color = commonsInk(), fontSize = 16.sp),
+            )
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(if (ready) commonsInk() else Color.Transparent).clickable(MutableInteractionSource(), null) {
+                    if (!ready) return@clickable
+                    val body = text
+                    text = ""
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            context.commonsApp.api.post("/api/v1/rooms/$id/messages", JSONObject().put("kind", "text").put("body", body).put("clientMsgId", java.util.UUID.randomUUID().toString()))
+                        }
+                        messages = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/rooms/$id/messages").arr("messages") }
                     }
-                    messages = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/rooms/$id/messages").arr("messages") }
-                }
-            }) { Text(context.tr("common.send")) }
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(if (swap.value > 0.5f) R.drawable.ic_arrow_up else R.drawable.ic_mic),
+                    contentDescription = if (ready) context.tr("common.send") else context.tr("chat.holdToRecord"),
+                    tint = if (ready) LocalPalette.current.onInk else commonsInk(),
+                    modifier = Modifier.size(20.dp).graphicsLayer {
+                        val shownIcon = swap.value
+                        scaleX = 0.82f + 0.18f * if (ready) shownIcon else 1f - shownIcon
+                        scaleY = scaleX
+                    },
+                )
+            }
         }
     }
 }
@@ -415,7 +525,7 @@ private fun Community(nav: NavHostController, id: String) {
     }
     val community = info?.optJSONObject("community")
     Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
-        Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
+        Glyph(R.drawable.ic_chevron_left, context.tr("common.back")) { nav.popBackStack() }
         Text(community?.optString("name").orEmpty(), fontSize = 28.sp, fontFamily = commonsSans())
         Text(community?.optString("description").orEmpty())
         if (info?.optJSONObject("membership") == null) {

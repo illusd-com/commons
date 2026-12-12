@@ -11,6 +11,8 @@
   <string name="common_send">发送</string>
   <string name="common_search">搜索</string>
   <string name="common_back">返回</string>
+  <string name="common_more">更多</string>
+  <string name="chat_attach">添加</string>
   <string name="common_close">关闭</string>
   <string name="common_done">完成</string>
   <string name="common_error">出了问题</string>

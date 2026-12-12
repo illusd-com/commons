@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from './api';
+import { Icon, IconButton, IconLink } from './Icon';
 import { TabBar } from './TabBar';
 import { mediaUrl, uploadImage, useLocale, useMe } from './useCommons';
 
@@ -13,6 +14,16 @@ function tone(name: string) {
   let n = 0;
   for (const ch of name) n = (n + ch.charCodeAt(0)) % TONES.length;
   return TONES[n];
+}
+
+function Bones() {
+  return (
+    <div className="bones" aria-hidden>
+      {Array.from({ length: 6 }, (_, i) => (
+        <div className="bone" key={i}><i /><span><b /><s /></span></div>
+      ))}
+    </div>
+  );
 }
 
 function when(ts: number, locale: string) {
@@ -113,10 +124,10 @@ export function Home({ initial }: { initial: string }) {
     >
       <div className="pager" style={{ transform: `translateX(${-progress * 20}%)` }}>
         <section className="app-scroll" aria-label={t('tabs.chats')}>
-          <div className="top"><h1>{t('tabs.chats')}</h1><button className="btn" onClick={() => setShowArchived((v) => !v)}>{showArchived ? t('chats.unarchive') : t('chats.archive')}</button></div>
+          <div className="top"><h1>{t('tabs.chats')}</h1><IconButton label={showArchived ? t('chats.unarchive') : t('chats.archive')} onClick={() => setShowArchived((v) => !v)}><Icon name="archive" /></IconButton></div>
           <input className="search" placeholder={t('chats.search')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('chats.search')} />
-          {chats === null ? null : visibleChats.length === 0 ? (
-            <div className="empty"><h2>{t('chats.emptyTitle')}</h2><p>{t('chats.emptyBody')}</p></div>
+          {chats === null ? <Bones /> : visibleChats.length === 0 ? (
+            <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('chats.emptyTitle')}</h2><p>{t('chats.emptyBody')}</p></div>
           ) : visibleChats.map((chat) => (
             <a className={chat.pinned ? 'chat-row pinned' : 'chat-row'} key={chat.id} href={`/chat/${chat.id}`}>
               <span className="avatar" style={{ background: tone(chat.title) }}>{chat.title.slice(0, 1)}</span>
@@ -175,7 +186,7 @@ export function Home({ initial }: { initial: string }) {
               <button className="btn" onClick={async () => { if (p.handle) await api('/api/v1/friends/requests', { method: 'POST', body: JSON.stringify({ toHandle: p.handle }) }); }}>{t('friends.add')}</button>
             </div>
           ))}
-          {(friends?.friends || []).length === 0 ? <div className="empty"><h2>{t('friends.emptyTitle')}</h2><p className="muted">{t('friends.emptyBody')}</p></div> : (friends?.friends || []).filter((f) => !f.hidden).map((f) => (
+          {(friends?.friends || []).length === 0 ? <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('friends.emptyTitle')}</h2><p className="muted">{t('friends.emptyBody')}</p></div> : (friends?.friends || []).filter((f) => !f.hidden).map((f) => (
             <div className="item" key={f.identityId}>
               <span className="avatar" style={{ background: tone(f.displayName) }}>{f.displayName.slice(0, 1)}</span>
               <span style={{ flex: 1 }}><strong>{f.nickname || f.displayName}</strong><span className="faint" style={{ display: 'block' }}>@{f.handle}</span></span>
@@ -185,8 +196,8 @@ export function Home({ initial }: { initial: string }) {
           ))}
         </section>
         <section className="app-scroll">
-          <div className="top"><h1>{t('tabs.communities')}</h1><a className="btn" href="/community/new">{t('communities.create')}</a></div>
-          {communities === null ? <div className="skel" /> : (communities.mine.length === 0 ? <div className="empty"><h2>{t('communities.emptyTitle')}</h2><p className="muted">{t('communities.emptyBody')}</p></div> : communities.mine.map((c) => (
+          <div className="top"><h1>{t('tabs.communities')}</h1><IconLink href="/community/new" label={t('communities.create')}><Icon name="plus" /></IconLink></div>
+          {communities === null ? <Bones /> : (communities.mine.length === 0 ? <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('communities.emptyTitle')}</h2><p className="muted">{t('communities.emptyBody')}</p></div> : communities.mine.map((c) => (
             <a className="item" key={c.id} href={`/community/${c.id}`}><span className="avatar" style={{ background: tone(c.name) }}>{c.name.slice(0, 1)}</span><span><strong>{c.name}</strong><span className="faint" style={{ display: 'block' }}>{c.description}</span></span></a>
           )))}
         </section>
@@ -213,10 +224,10 @@ export function Home({ initial }: { initial: string }) {
           <h2>{me?.profile?.displayName}</h2>
           <p className="faint">@{me?.profile?.handle} · {me?.profile?.statusMessage}</p>
           <p>{me?.profile?.bio}</p>
-          <div className="stack" style={{ marginTop: 16 }}>
-            <a className="btn" href="/settings">{t('me.settings')}</a>
-            <a className="btn" href="/notifications">{t('me.notifications')}</a>
-            {me?.admin ? <a className="btn" href="/admin">{t('admin.title')}</a> : null}
+          <div className="stack panel" style={{ marginTop: 16 }}>
+            <a className="item" href="/settings"><Icon name="settings" /><span>{t('me.settings')}</span></a>
+            <a className="item" href="/notifications"><Icon name="bell" /><span>{t('me.notifications')}</span></a>
+            {me?.admin ? <a className="item" href="/admin"><Icon name="gauge" /><span>{t('admin.title')}</span></a> : null}
             <label className="field">{t('settings.language')}
               <select value={locale} onChange={async (e) => {
                 const next = e.target.value;
