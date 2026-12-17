@@ -25,7 +25,12 @@
   <string name="common_skip">Skip</string>
   <string name="common_you">You</string>
   <string name="intro_signIn">Continue with Google</string>
+  <string name="intro_signingIn">Signing in</string>
   <string name="intro_missingGoogle">Google sign-in is not available right now.</string>
+  <string name="intro_failed">Google sign-in didn\'t finish. Try again.</string>
+  <string name="intro_reauth">This Google account needs to be confirmed again. Tap sign-in once more.</string>
+  <string name="intro_config">Google sign-in isn\'t set up for this app yet.</string>
+  <string name="intro_offline">You are offline, so sign-in didn\'t finish.</string>
   <string name="splash_word">Commons</string>
   <string name="tabs_chats">Chats</string>
   <string name="tabs_friends">Friends</string>

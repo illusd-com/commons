@@ -9,6 +9,7 @@ import {
   issueSession,
   pkceChallenge,
   randomToken,
+  requireGoogleNonce,
   rotateRefresh,
   sessionCookie,
   sessionIdentity,
@@ -223,10 +224,10 @@ export function createApp(deps: AppDeps) {
         if (parts[0] === 'health') return json({ ok: true, service: 'commons' });
 
         if (parts[0] === 'auth' && parts[1] === 'google' && req.method === 'GET' && !internal) {
-          return startGoogle(req, deps.env);
+          return await startGoogle(req, deps.env);
         }
         if (parts[0] === 'auth' && parts[1] === 'callback' && parts[2] === 'google' && req.method === 'GET' && !internal) {
-          return finishGoogle(req, deps, fetchImpl, now);
+          return await finishGoogle(req, deps, fetchImpl, now);
         }
         if (parts[0] === 'auth' && parts[1] === 'google' && req.method === 'POST' && !internal) {
           await rateLimit(deps.db, 'commons', `auth:${clientIp(req)}`, 30, 3600000, now);
@@ -338,6 +339,15 @@ export function createApp(deps: AppDeps) {
         }
         return json(data);
       } catch (err) {
+        const path = url.pathname;
+        const browserGoogle =
+          !path.startsWith('/api/internal/') &&
+          (req.method === 'GET' || req.method === 'HEAD') &&
+          (path.endsWith('/auth/google') || path.endsWith('/auth/callback/google'));
+        if (browserGoogle) {
+          const code = err instanceof HttpError ? err.code : 'google';
+          return authFailureRedirect(req, code);
+        }
         if (err instanceof HttpError) return fail(localeGuess, err.status, err.code);
         console.error(err);
         return fail(localeGuess, 500, 'generic');
@@ -415,11 +425,20 @@ async function finishGoogle(req: Request, deps: AppDeps, fetchImpl: typeof fetch
   return new Response(null, { status: 302, headers });
 }
 
+function authFailureRedirect(req: Request, code: string): Response {
+  const back = new URL('/', new URL(req.url).origin);
+  back.searchParams.set('error', code === 'forbidden' ? 'forbidden' : 'google');
+  const headers = new Headers({ location: back.toString(), 'cache-control': 'no-store' });
+  headers.append('set-cookie', `commons_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure(req) ? '; Secure' : ''}`);
+  return new Response(null, { status: 302, headers });
+}
+
 async function androidGoogle(deps: AppDeps, fetchImpl: typeof fetch, body: Record<string, unknown>, now: number, req: Request) {
   void fetchImpl;
   const idToken = typeof body.idToken === 'string' ? body.idToken : '';
-  if (!idToken || !deps.env.GOOGLE_CLIENT_ID) throw new HttpError(401, 'unauthorized');
+  if (!idToken || !deps.env.GOOGLE_CLIENT_ID) throw new HttpError(401, 'google');
   const payload = await verifyGoogleIdToken(idToken, deps.env.GOOGLE_CLIENT_ID);
+  requireGoogleNonce(payload, body.nonce);
   const google = googleIdentityFromPayload(payload);
   const ident = await upsertIdentity(deps.db, google, now);
   if (ident.suspended) throw new HttpError(403, 'forbidden');

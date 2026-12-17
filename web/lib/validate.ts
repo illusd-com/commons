@@ -44,7 +44,7 @@ const mePatch = z
 
 function schemaFor(method: string, parts: string[]): z.ZodType | null {
   const [a, b, c, d] = parts;
-  if (a === 'auth' && b === 'google' && method === 'POST') return z.object({ idToken: str(8000) });
+  if (a === 'auth' && b === 'google' && method === 'POST') return z.object({ idToken: str(8000), nonce: str(128).min(8).optional() });
   if (a === 'auth' && b === 'refresh' && method === 'POST') return z.object({ refreshToken: str(200) });
   if (a === 'auth' && (b === 'logout' || b === 'logout-all' || b === 'step-up') && method === 'POST') return z.object({});
   if (a === 'me' && method === 'PATCH' && !b) return mePatch;
