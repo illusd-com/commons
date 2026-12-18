@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createClient, type Client, type InArgs } from '@libsql/client';
+import { fingerprintOf, GENESIS } from './handles';
 import { SCHEMA } from './schema';
 import type { Env } from './types';
 
@@ -49,6 +50,7 @@ export async function ensureSchema(db: Client): Promise<void> {
   await seedStickers(db);
   await seedSplinklez(db);
   await seedCommons(db);
+  await seedGenesis(db);
   migrated.add(db);
 }
 
@@ -150,6 +152,37 @@ async function seedCommons(db: Client): Promise<void> {
             VALUES ('commons', ?, 'community', ?, 'General', '', 'active', ?)`,
       args: [`${id}-general`, id, now],
     });
+  }
+}
+
+async function seedGenesis(db: Client): Promise<void> {
+  const now = Date.now();
+  for (const g of GENESIS) {
+    await db.execute({
+      sql: `INSERT OR IGNORE INTO identities (id, google_sub, email, email_verified, created_at, last_login_at) VALUES (?, ?, NULL, 0, ?, ?)`,
+      args: [g.id, g.sub, now, now],
+    });
+    for (const realm of ['commons', 'splinklez']) {
+      const accountId = `oa-${g.handle}`;
+      await db.execute({
+        sql: `INSERT OR IGNORE INTO profiles (realm, identity_id, handle, display_name, bio, locale, age_group, rules_accepted_at, who_can_add, allow_dm_from_strangers, created_at)
+              VALUES (?, ?, ?, ?, ?, 'zh-Hant', 'adult', ?, 'nobody', 0, ?)`,
+        args: [realm, g.id, g.handle, g.name, g.bio, now, now],
+      });
+      await db.execute({
+        sql: `INSERT OR IGNORE INTO official_accounts (realm, id, owner_id, handle, display_name, bio, encryption_mode, badge, founder, genesis, status, report_count, fingerprint, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, 'team', 'genesis', ?, 1, 'active', 0, ?, ?)`,
+        args: [realm, accountId, g.id, g.handle, g.name, g.bio, g.founder, await fingerprintOf(`${realm}:${g.handle}`), now],
+      });
+      await db.execute({
+        sql: `INSERT OR IGNORE INTO official_admins (realm, account_id, identity_id, role, created_at) VALUES (?, ?, ?, 'owner', ?)`,
+        args: [realm, accountId, g.id, now],
+      });
+      await db.execute({
+        sql: `INSERT OR IGNORE INTO official_posts (realm, id, account_id, author_id, body, kind, created_at) VALUES (?, ?, ?, ?, ?, 'post', ?)`,
+        args: [realm, `post-${realm}-${g.handle}`, accountId, g.id, g.post, now],
+      });
+    }
   }
 }
 

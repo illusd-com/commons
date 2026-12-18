@@ -520,4 +520,104 @@ export const SCHEMA: string[] = [
     PRIMARY KEY (realm, id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_notes_room ON room_notes(realm, room_id, pinned, updated_at)`,
+  `CREATE TABLE IF NOT EXISTS official_accounts (
+    realm TEXT NOT NULL,
+    id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    handle TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    bio TEXT,
+    website TEXT,
+    encryption_mode TEXT NOT NULL DEFAULT 'team',
+    badge TEXT,
+    founder INTEGER NOT NULL DEFAULT 0,
+    genesis INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    report_count INTEGER NOT NULL DEFAULT 0,
+    fingerprint TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, id)
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_oa_handle ON official_accounts(realm, lower(handle))`,
+  `CREATE TABLE IF NOT EXISTS official_admins (
+    realm TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    identity_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, account_id, identity_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS official_subscribers (
+    realm TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    identity_id TEXT NOT NULL,
+    muted INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, account_id, identity_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS official_posts (
+    realm TEXT NOT NULL,
+    id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'post',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_oa_posts ON official_posts(realm, account_id, created_at)`,
+  `CREATE TABLE IF NOT EXISTS official_deliveries (
+    realm TEXT NOT NULL,
+    id TEXT NOT NULL,
+    post_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    identity_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_oa_deliv ON official_deliveries(realm, identity_id, account_id)`,
+  `CREATE TABLE IF NOT EXISTS official_menus (
+    realm TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    buttons_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, account_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS official_reports (
+    realm TEXT NOT NULL,
+    id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    reporter_id TEXT NOT NULL,
+    reason TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, id)
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_oa_report_once ON official_reports(realm, account_id, reporter_id)`,
+  `CREATE TABLE IF NOT EXISTS verifications (
+    realm TEXT NOT NULL,
+    id TEXT NOT NULL,
+    identity_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    team_type TEXT,
+    status TEXT NOT NULL DEFAULT 'draft',
+    stage INTEGER NOT NULL DEFAULT 0,
+    payload TEXT NOT NULL DEFAULT '{}',
+    reject_reason TEXT,
+    badge TEXT,
+    account_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_verify_identity ON verifications(realm, identity_id, updated_at)`,
+  `CREATE TABLE IF NOT EXISTS verification_evidence (
+    realm TEXT NOT NULL,
+    id TEXT NOT NULL,
+    verification_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    purge_after INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, id)
+  )`,
 ];

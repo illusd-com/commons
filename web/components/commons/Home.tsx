@@ -50,6 +50,7 @@ type Chat = {
   draft: string;
   notify: boolean;
   unread: number;
+  official?: { handle: string } | null;
   lastMessage: { body: string; kind: string; createdAt: number } | null;
 };
 type Filter = 'all' | 'unread' | 'friends' | 'groups' | 'official' | 'archived';
@@ -138,9 +139,9 @@ export function Home({ initial }: { initial: string }) {
     if (filter === 'archived') return c.archived;
     if (c.archived) return false;
     if (filter === 'unread') return c.unread > 0;
-    if (filter === 'friends') return c.type === 'dm';
+    if (filter === 'friends') return c.type === 'dm' && !c.official;
     if (filter === 'groups') return c.type === 'group';
-    if (filter === 'official') return c.type === 'community';
+    if (filter === 'official') return !!c.official;
     return true;
   });
 
@@ -183,6 +184,7 @@ export function Home({ initial }: { initial: string }) {
               <button key={key} type="button" role="tab" aria-selected={filter === key} className={filter === key ? 'on' : ''} onClick={() => setFilter(key)}>{t(`filter.${key}`)}</button>
             ))}
           </div>
+          {filter === 'official' ? <a className="btn" href="/official">{t('oa.directory')}</a> : null}
           {chats === null ? <Bones /> : visibleChats.length === 0 ? (
             <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('chats.emptyTitle')}</h2><p>{t('chats.emptyBody')}</p></div>
           ) : visibleChats.map((chat) => (
@@ -309,6 +311,8 @@ export function Home({ initial }: { initial: string }) {
             <button className="btn primary" type="submit">{t('common.save')}</button>
           </form>
           <div className="stack panel" style={{ marginTop: 16 }}>
+            <a className="item" href="/official"><Icon name="message" /><span>{t('oa.directory')}</span></a>
+            <a className="item" href="/verify"><Icon name="gauge" /><span>{t('settings.verify')}</span></a>
             <a className="item" href="/settings"><Icon name="settings" /><span>{t('me.settings')}</span></a>
             <a className="item" href="/notifications"><Icon name="bell" /><span>{t('me.notifications')}</span></a>
             {me?.admin ? <a className="item" href="/admin"><Icon name="gauge" /><span>{t('admin.title')}</span></a> : null}

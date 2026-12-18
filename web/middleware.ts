@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-const APP_EXACT = new Set(['/chats', '/friends', '/communities', '/discover', '/me', '/settings', '/admin', '/notifications', '/onboarding', '/scan']);
-const APP_TREES = ['/chat/', '/community/', '/add/'];
+const APP_EXACT = new Set(['/chats', '/friends', '/communities', '/discover', '/me', '/settings', '/admin', '/notifications', '/onboarding', '/scan', '/official', '/verify']);
+const APP_TREES = ['/chat/', '/community/', '/add/', '/official/'];
 
 function isAppRoute(path: string) {
   if (APP_EXACT.has(path)) return true;

@@ -133,6 +133,8 @@ function schemaFor(method: string, parts: string[]): z.ZodType | null {
         reason: str(200).optional(),
         role: z.enum(['admin', 'mod']).optional(),
         requestId: id.optional(),
+        verificationId: id.optional(),
+        accountId: id.optional(),
         ageGroup: z.enum(['adult', 'minor']).optional(),
         seconds: z.number().optional(),
         keywords: z.array(str(40)).max(40).optional(),

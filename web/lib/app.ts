@@ -105,6 +105,7 @@ import {
   type Bag,
 } from './domain';
 import { localeFromHeader, normalizeLocale, t } from './i18n';
+import { adminVerifications, reviewVerification, routeOfficial, routeVerify } from './official';
 import { rateLimit } from './safety';
 import { HttpError, type Actor, type AppDeps, type Env, type Realm } from './types';
 import { parseBody } from './validate';
@@ -569,7 +570,11 @@ async function dispatch(bag: Bag, method: string, parts: string[], url: URL, bod
     return { requestId: id, status: 'pending' };
   }
   if (a === 'discover' && method === 'GET') return discover(bag, url.searchParams.get('q') || '', url.searchParams.get('category') || '');
+  if (a === 'official') return routeOfficial(bag, method, parts, body);
+  if (a === 'verify') return routeVerify(bag, method, parts, body);
+  if (a === 'moderation' && method === 'POST' && typeof body.action === 'string' && body.action.startsWith('verify_')) return reviewVerification(bag, body);
   if (a === 'moderation' && method === 'POST') return moderate(bag, body);
+  if (a === 'admin' && method === 'GET' && url.searchParams.get('scope') === 'verify') return adminVerifications(bag);
   if (a === 'admin' && method === 'GET') return adminView(bag, url.searchParams.get('scope') || 'reports');
   if (a === 'notifications' && method === 'GET') return notifications(bag);
   if (a === 'notifications' && b === 'read' && method === 'POST') return readNotifications(bag);
