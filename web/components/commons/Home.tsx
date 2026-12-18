@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { api } from './api';
 import { Icon, IconButton, IconLink } from './Icon';
 import { TabBar } from './TabBar';
+import { applySpace, readSpace, setAmbient, type SpaceMode } from './glassTheme';
 import { uploadImage, useLocale, useMe, useSignedMedia } from './useCommons';
 
 const TABS = ['chats', 'friends', 'communities', 'discover', 'me'] as const;
@@ -51,6 +52,8 @@ type Chat = {
   unread: number;
   lastMessage: { body: string; kind: string; createdAt: number } | null;
 };
+type Filter = 'all' | 'unread' | 'friends' | 'groups' | 'official' | 'archived';
+const FILTERS: Filter[] = ['all', 'unread', 'friends', 'groups', 'official', 'archived'];
 type Friend = {
   identityId: string;
   handle: string | null;
@@ -78,12 +81,22 @@ export function Home({ initial }: { initial: string }) {
   const [handle, setHandle] = useState('');
   const [note, setNote] = useState('');
   const [qr, setQr] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
+  const [space, setSpace] = useState<SpaceMode>('daily');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [openSpace, setOpenSpace] = useState<string | null>(null);
+  const [spaceRooms, setSpaceRooms] = useState<Record<string, { id: string; name: string }[]>>({});
 
   useEffect(() => {
     if (status === 'out') router.replace('/');
     if (me?.needsOnboarding) router.replace('/onboarding');
   }, [status, me, router]);
+
+  useEffect(() => { setSpace(readSpace()); }, []);
+
+  useEffect(() => {
+    const name = space === 'community' ? communities?.mine[0]?.name : chats?.find((c) => !c.archived)?.title;
+    if (name) setAmbient(name);
+  }, [space, communities, chats]);
 
   useEffect(() => {
     void api<{ chats: Chat[] }>('/api/v1/chats').then((d) => setChats(d.chats)).catch(() => setChats([]));
@@ -103,9 +116,42 @@ export function Home({ initial }: { initial: string }) {
     history.replaceState(null, '', `/${tab}`);
   }
 
-  const visibleChats = (chats || []).filter((c) => (showArchived ? c.archived : !c.archived) && (!q || c.title.toLowerCase().includes(q.toLowerCase())));
+  function chooseSpace(next: SpaceMode) {
+    setSpace(next);
+    applySpace(next);
+    select(next === 'daily' ? 0 : 2);
+  }
+
+  async function toggleSpace(id: string) {
+    setOpenSpace((cur) => (cur === id ? null : id));
+    if (spaceRooms[id]) return;
+    try {
+      const info = await api<{ rooms: { id: string; name: string }[] }>(`/api/v1/communities/${id}`);
+      setSpaceRooms((prev) => ({ ...prev, [id]: info.rooms }));
+    } catch {
+      setSpaceRooms((prev) => ({ ...prev, [id]: [] }));
+    }
+  }
+
+  const visibleChats = (chats || []).filter((c) => {
+    if (q && !c.title.toLowerCase().includes(q.toLowerCase())) return false;
+    if (filter === 'archived') return c.archived;
+    if (c.archived) return false;
+    if (filter === 'unread') return c.unread > 0;
+    if (filter === 'friends') return c.type === 'dm';
+    if (filter === 'groups') return c.type === 'group';
+    if (filter === 'official') return c.type === 'community';
+    return true;
+  });
 
   return (
+    <div className="app-shell">
+    <aside className="glass-rail">
+      <div className="mode-switch" role="group" aria-label={t('mode.daily')}>
+        <button type="button" className={space === 'daily' ? 'on' : ''} onClick={() => chooseSpace('daily')}>{t('mode.daily')}</button>
+        <button type="button" className={space === 'community' ? 'on' : ''} onClick={() => chooseSpace('community')}>{t('mode.community')}</button>
+      </div>
+    </aside>
     <div
       className="viewport"
       onPointerDown={(e) => {
@@ -130,8 +176,13 @@ export function Home({ initial }: { initial: string }) {
     >
       <div className="pager" style={{ transform: `translateX(${-progress * 20}%)` }}>
         <section className="app-scroll" aria-label={t('tabs.chats')}>
-          <div className="top"><h1>{t('tabs.chats')}</h1><IconButton label={showArchived ? t('chats.unarchive') : t('chats.archive')} onClick={() => setShowArchived((v) => !v)}><Icon name="archive" /></IconButton></div>
+          <div className="top"><h1>{t('tabs.chats')}</h1><IconButton label={filter === 'archived' ? t('chats.unarchive') : t('chats.archive')} onClick={() => setFilter((f) => (f === 'archived' ? 'all' : 'archived'))}><Icon name="archive" /></IconButton></div>
           <input className="search" placeholder={t('chats.search')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('chats.search')} />
+          <div className="filters" role="tablist" aria-label={t('filter.all')}>
+            {FILTERS.map((key) => (
+              <button key={key} type="button" role="tab" aria-selected={filter === key} className={filter === key ? 'on' : ''} onClick={() => setFilter(key)}>{t(`filter.${key}`)}</button>
+            ))}
+          </div>
           {chats === null ? <Bones /> : visibleChats.length === 0 ? (
             <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('chats.emptyTitle')}</h2><p>{t('chats.emptyBody')}</p></div>
           ) : visibleChats.map((chat) => (
@@ -205,7 +256,22 @@ export function Home({ initial }: { initial: string }) {
         <section className="app-scroll">
           <div className="top"><h1>{t('tabs.communities')}</h1><IconLink href="/community/new" label={t('communities.create')}><Icon name="plus" /></IconLink></div>
           {communities === null ? <Bones /> : (communities.mine.length === 0 ? <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('communities.emptyTitle')}</h2><p className="muted">{t('communities.emptyBody')}</p></div> : communities.mine.map((c) => (
-            <a className="item" key={c.id} href={`/community/${c.id}`}><span className="avatar" style={{ background: tone(c.name) }}>{c.name.slice(0, 1)}</span><span><strong>{c.name}</strong><span className="faint" style={{ display: 'block' }}>{c.description}</span></span></a>
+            <div className="tree" key={c.id}>
+              <div className="item">
+                <button type="button" onClick={() => void toggleSpace(c.id)} style={{ display: 'flex', gap: 10, alignItems: 'center', flex: 1, textAlign: 'left' }}>
+                  <span className="avatar" style={{ background: tone(c.name) }}>{c.name.slice(0, 1)}</span>
+                  <span><strong>{c.name}</strong><span className="faint" style={{ display: 'block' }}>{c.description}</span></span>
+                </button>
+                <a className="btn" href={`/community/${c.id}`}>{t('common.more')}</a>
+              </div>
+              {openSpace === c.id ? (
+                <div className="tree-body">
+                  <div className="tree-cat">{t('tree.text')}</div>
+                  {(spaceRooms[c.id] || []).map((room) => <a className="item" key={room.id} href={`/chat/${room.id}`}><strong>{room.name}</strong></a>)}
+                  <p className="faint">{t('tree.soon')}</p>
+                </div>
+              ) : null}
+            </div>
           )))}
         </section>
         <section className="app-scroll">
@@ -272,7 +338,12 @@ export function Home({ initial }: { initial: string }) {
           </div>
         </section>
       </div>
+      <div className="mode-capsule" role="group" aria-label={t('mode.daily')}>
+        <button type="button" className={space === 'daily' ? 'on' : ''} onClick={() => chooseSpace('daily')}>{t('mode.daily')}</button>
+        <button type="button" className={space === 'community' ? 'on' : ''} onClick={() => chooseSpace('community')}>{t('mode.community')}</button>
+      </div>
       <TabBar labels={labels} index={index} progress={progress} badges={[unread, incoming, 0, 0, 0]} onSelect={select} onProgress={setProgress} />
+    </div>
     </div>
   );
 }
