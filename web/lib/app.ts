@@ -29,10 +29,13 @@ import {
   createCommunity,
   createEvent,
   createGroup,
+  createNote,
   createPoll,
+  createRoomPoll,
   createUpload,
   decideFriend,
   deleteMe,
+  deleteNote,
   deletePush,
   disasterCard,
   discover,
@@ -40,6 +43,7 @@ import {
   getCommunity,
   getMe,
   getRoom,
+  getRoomEc1,
   housekeeping,
   identityStatus,
   joinCommunity,
@@ -50,9 +54,12 @@ import {
   listEvents,
   listFriends,
   listCommunityReports,
+  listAlbum,
   listMembers,
   listMessages,
+  listNotes,
   listPolls,
+  listRoomPolls,
   listSessions,
   lookupHandle,
   makeStore,
@@ -65,6 +72,8 @@ import {
   openDm,
   patchGroup,
   patchMe,
+  patchNote,
+  publishEc1Key,
   pollEvents,
   postMessage,
   readMediaBytes,
@@ -77,13 +86,16 @@ import {
   revokeSession,
   rotateQr,
   rsvp,
+  saveEc1Wraps,
   savePush,
   searchMessages,
   setBlock,
+  setCommunityNick,
   setFriendFlag,
   setNickname,
   setPrefs,
   setReaction,
+  setRoomSlow,
   setTyping,
   storeUpload,
   touchSeen,
@@ -499,7 +511,19 @@ async function dispatch(bag: Bag, method: string, parts: string[], url: URL, bod
   if (a === 'groups' && b && c === 'members' && method === 'POST' && !d) return addGroupMember(bag, b, String(body.identityId ?? ''));
   if (a === 'groups' && b && c === 'members' && d && method === 'DELETE') return removeGroupMember(bag, b, d);
   if (a === 'groups' && b && c === 'leave' && method === 'POST') return removeGroupMember(bag, b, bag.actor.identityId);
+  if (a === 'ec1' && b === 'keys' && method === 'PUT') return publishEc1Key(bag, body);
+  if (a === 'rooms' && b && c === 'ec1' && method === 'GET') return getRoomEc1(bag, b, url.searchParams.get('device') || '');
+  if (a === 'rooms' && b && c === 'ec1' && method === 'POST') return saveEc1Wraps(bag, b, body);
+  if (a === 'rooms' && b && c === 'notes' && method === 'GET') return listNotes(bag, b);
+  if (a === 'rooms' && b && c === 'notes' && method === 'POST' && !d) return createNote(bag, b, body);
+  if (a === 'rooms' && b && c === 'notes' && d && method === 'PATCH') return patchNote(bag, b, d, body);
+  if (a === 'rooms' && b && c === 'notes' && d && method === 'DELETE') return deleteNote(bag, b, d);
+  if (a === 'rooms' && b && c === 'polls' && method === 'GET') return listRoomPolls(bag, b);
+  if (a === 'rooms' && b && c === 'polls' && method === 'POST') return createRoomPoll(bag, b, body);
+  if (a === 'rooms' && b && c === 'album' && method === 'GET') return listAlbum(bag, b);
+  if (a === 'rooms' && b && c === 'slow' && method === 'POST') return setRoomSlow(bag, b, Number(body.seconds ?? 0));
   if (a === 'rooms' && b && method === 'GET' && !c) return getRoom(bag, b);
+  if (a === 'communities' && b && c === 'nickname' && method === 'PUT') return setCommunityNick(bag, b, String(body.nickname ?? ''));
   if (a === 'rooms' && b && c === 'messages' && method === 'GET') {
     return listMessages(bag, b, {
       before: url.searchParams.get('before') ? Number(url.searchParams.get('before')) : undefined,
