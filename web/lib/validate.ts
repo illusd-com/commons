@@ -62,6 +62,13 @@ function schemaFor(method: string, parts: string[]): z.ZodType | null {
   if (a === 'groups' && b && method === 'PATCH' && !c) return z.object({ name: str(40).optional(), topic: str(200).optional() });
   if (a === 'groups' && c === 'members' && method === 'POST') return z.object({ identityId: id });
   if (a === 'rooms' && c === 'messages' && method === 'POST') return messageBody;
+  if (a === 'rooms' && c === 'rtc' && method === 'POST') {
+    return z.object({
+      kind: z.enum(['presence', 'offer', 'answer', 'ice', 'bye']),
+      to: id.optional(),
+      payload: z.unknown().optional(),
+    });
+  }
   if (a === 'rooms' && c === 'read' && method === 'POST') return z.object({ seq: z.number() });
   if (a === 'rooms' && c === 'typing' && method === 'POST') return z.object({});
   if (a === 'rooms' && c === 'prefs' && method === 'POST') {

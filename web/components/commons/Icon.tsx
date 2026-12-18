@@ -16,7 +16,11 @@ export type IconName =
   | 'close'
   | 'settings'
   | 'bell'
-  | 'message';
+  | 'message'
+  | 'video'
+  | 'screen'
+  | 'phone'
+  | 'file';
 
 export function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
   return (
@@ -140,6 +144,29 @@ function mark(name: IconName): ReactNode {
       );
     case 'message':
       return <path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6A2.5 2.5 0 0 1 16.5 15H9l-4 3.5V6.5" />;
+    case 'video':
+      return (
+        <>
+          <rect x="3" y="6.5" width="12" height="11" rx="2" />
+          <path d="m15 10 5.5-2.5v9L15 14" />
+        </>
+      );
+    case 'screen':
+      return (
+        <>
+          <rect x="3" y="4" width="18" height="12" rx="2" />
+          <path d="M8 20h8M12 16v4" />
+        </>
+      );
+    case 'phone':
+      return <path d="M8 4.5h2.6l1 3.6-2 1.2a11 11 0 0 0 5.1 5.1l1.2-2 3.6 1V16a1.8 1.8 0 0 1-2 1.8C10.2 17.2 6.8 13.8 6.2 6.5A1.8 1.8 0 0 1 8 4.5z" />;
+    case 'file':
+      return (
+        <>
+          <path d="M7 3.5h6.2L19 9.2V20a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 20V5A1.5 1.5 0 0 1 7.5 3.5H7z" />
+          <path d="M13 3.6V9h5.4" />
+        </>
+      );
     default:
       return null;
   }

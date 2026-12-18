@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { one, q, run } from './db';
 import { isListedAdmin, randomToken } from './auth';
 import { createMediaStore, assertUpload, makeThumb, normalizeImage, sniff, type MediaStore } from './media';
+import { isRtcKind, payloadText, presencePeers, readPayload, RTC_STALE_MS, visibleSignals, type SignalRow } from './rtc';
 import { containsLink, isPublicHttpUrl, maskText, mentionsOf, messageLimits, precheckText, rateLimit, sanitizePreview } from './safety';
 import { normalizeLocale, t as tr } from './i18n';
 import { HttpError, type Actor, type Env, type Realm } from './types';
@@ -2110,6 +2111,59 @@ export async function pollEvents(bag: Bag, after: number) {
 
 export function makeStore(db: Client, env: Env): MediaStore {
   return createMediaStore(db, env);
+}
+
+function rtcRow(row: Row): SignalRow {
+  return {
+    id: s(row.id),
+    fromId: s(row.from_id),
+    toId: row.to_id ? s(row.to_id) : null,
+    kind: s(row.kind),
+    payload: s(row.payload),
+    createdAt: n(row.created_at),
+  };
+}
+
+/** Polled room signaling: presence, SDP, and ICE. Stale rows are removed on each call. */
+export async function roomRtc(bag: Bag, roomId: string, method: string, body: Row) {
+  await memberRoom(bag, roomId);
+  const realm = bag.actor.realm;
+  const me = bag.actor.identityId;
+  await run(bag.db, `DELETE FROM rtc_signals WHERE realm = ? AND room_id = ? AND created_at < ?`, [realm, roomId, bag.now - RTC_STALE_MS]);
+  if (method === 'GET') {
+    const rows = (await q<Row>(bag.db, `SELECT id, from_id, to_id, kind, payload, created_at FROM rtc_signals WHERE realm = ? AND room_id = ? ORDER BY created_at ASC LIMIT 300`, [realm, roomId])).map(rtcRow);
+    return {
+      now: bag.now,
+      peers: presencePeers(rows, me, bag.now),
+      signals: visibleSignals(rows, me, bag.now)
+        .filter((row) => row.kind !== 'presence')
+        .map((row) => ({ id: row.id, from: row.fromId, to: row.toId, kind: row.kind, payload: readPayload(row.payload), at: row.createdAt })),
+    };
+  }
+  await rateLimit(bag.db, realm, `rtc:${me}`, 480, 60000, bag.now);
+  const kind = typeof body.kind === 'string' ? body.kind : '';
+  if (!isRtcKind(kind)) throw new HttpError(400, 'invalid');
+  const to = typeof body.to === 'string' && body.to ? body.to.slice(0, 80) : null;
+  if ((kind === 'offer' || kind === 'answer' || kind === 'ice') && !to) throw new HttpError(400, 'invalid');
+  let payload = '';
+  try {
+    payload = payloadText(body.payload);
+  } catch {
+    throw new HttpError(400, 'invalid');
+  }
+  if (kind === 'bye') await run(bag.db, `DELETE FROM rtc_signals WHERE realm = ? AND room_id = ? AND from_id = ?`, [realm, roomId, me]);
+  const id = crypto.randomUUID();
+  await run(bag.db, `INSERT INTO rtc_signals (realm, id, room_id, from_id, to_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [
+    realm,
+    id,
+    roomId,
+    me,
+    to,
+    kind,
+    payload,
+    bag.now,
+  ]);
+  return { id, at: bag.now };
 }
 
 export { isListedAdmin };

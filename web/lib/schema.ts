@@ -469,4 +469,16 @@ export const SCHEMA: string[] = [
     k TEXT PRIMARY KEY,
     v TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS rtc_signals (
+    realm TEXT NOT NULL,
+    id TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    from_id TEXT NOT NULL,
+    to_id TEXT,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_rtc_room ON rtc_signals(realm, room_id, created_at)`,
 ];

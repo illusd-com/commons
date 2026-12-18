@@ -3,6 +3,7 @@ import localFont from 'next/font/local';
 import Script from 'next/script';
 import { cookies, headers } from 'next/headers';
 import { localeFromHeader, normalizeLocale, type Locale } from '@/lib/i18n';
+import { CallChrome } from '@/components/commons/CallSession';
 import { InstallPrompt } from '@/components/commons/InstallPrompt';
 import { RegisterSW } from '@/components/commons/RegisterSW';
 import './globals.css';
@@ -100,7 +101,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         <RegisterSW />
         <InstallPrompt />
-        {children}
+        <CallChrome>{children}</CallChrome>
       </body>
     </html>
   );
