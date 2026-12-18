@@ -25,7 +25,12 @@
   <string name="common_skip">スキップ</string>
   <string name="common_you">あなた</string>
   <string name="intro_signIn">Google でログイン</string>
+  <string name="intro_signingIn">ログインしています</string>
   <string name="intro_missingGoogle">いまは Google でログインできません。</string>
+  <string name="intro_failed">Google ログインが完了しませんでした。もう一度お試しください。</string>
+  <string name="intro_reauth">この Google アカウントは、もう一度確認が必要です。ログインを押してください。</string>
+  <string name="intro_config">Google ログインの設定が正しくないため、いまは完了できません。</string>
+  <string name="intro_offline">オフラインのため、ログインできませんでした。</string>
   <string name="splash_word">Commons</string>
   <string name="tabs_chats">チャット</string>
   <string name="tabs_friends">友だち</string>

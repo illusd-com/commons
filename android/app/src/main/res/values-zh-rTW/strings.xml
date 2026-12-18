@@ -25,7 +25,12 @@
   <string name="common_skip">略過</string>
   <string name="common_you">你</string>
   <string name="intro_signIn">用 Google 登入</string>
+  <string name="intro_signingIn">登入中</string>
   <string name="intro_missingGoogle">現在無法用 Google 登入。</string>
+  <string name="intro_failed">Google 登入沒有完成，請再試一次。</string>
+  <string name="intro_reauth">這個 Google 帳戶需要再確認一次。請再按登入。</string>
+  <string name="intro_config">Google 登入設定不正確，暫時無法完成。</string>
+  <string name="intro_offline">目前沒有網路，登入沒有完成。</string>
   <string name="splash_word">Commons</string>
   <string name="tabs_chats">聊天</string>
   <string name="tabs_friends">好友</string>

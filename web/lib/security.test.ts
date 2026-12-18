@@ -7,14 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { createClient } from '@libsql/client';
 import sharp from 'sharp';
 import { createApp } from './app';
-import { issueSession } from './auth';
+import { issueSession, requireGoogleNonce } from './auth';
 import { ensureSchema } from './db';
 import { latestApkUrl } from './download';
 import { sessionDevice } from './domain';
 import { DICTS, LOCALES } from './i18n';
 import { stripJpegExif } from './media';
 import { sanitizePreview } from './safety';
-import type { Env } from './types';
+import { HttpError, type Env } from './types';
 
 const NOW = 1_735_000_000_000;
 
@@ -209,6 +209,41 @@ test('a failing moderation checker holds the message', async () => {
   const messages = ((await listed.json()) as { messages: { body: string; state: string }[] }).messages;
   const held = messages.find((m) => m.body === 'needs a look');
   assert.equal(held?.state, 'hidden');
+});
+
+test('a bad android google token is a sign-in error', async () => {
+  const { app } = await setup();
+  const res = await app.handle(
+    new Request('http://commons.test/api/v1/auth/google', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'accept-language': 'zh-Hant' },
+      body: JSON.stringify({ idToken: 'not-a-jwt', nonce: 'abcdefghij' }),
+    }),
+  );
+  assert.equal(res.status, 401);
+  const body = (await res.json()) as { code: string; error: string };
+  assert.equal(body.code, 'google');
+  assert.equal(body.error, 'Google 登入沒有通過，請再試一次。');
+});
+
+test('google nonce must match the id token', () => {
+  assert.doesNotThrow(() => requireGoogleNonce({ nonce: 'abcdefghij' }, 'abcdefghij'));
+  assert.doesNotThrow(() => requireGoogleNonce({ nonce: 'abcdefghij' }, undefined));
+  assert.throws(
+    () => requireGoogleNonce({ nonce: 'abcdefghij' }, 'other-nonce-value'),
+    (err: unknown) => err instanceof HttpError && err.status === 401 && err.code === 'google',
+  );
+  assert.throws(() => requireGoogleNonce({}, 'abcdefghij'), (err: unknown) => err instanceof HttpError && err.code === 'google');
+  assert.throws(() => requireGoogleNonce({ nonce: 'abcdefghij' }, 'short'), (err: unknown) => err instanceof HttpError && err.code === 'google');
+});
+
+test('google callback failure returns to the landing page', async () => {
+  const { app } = await setup();
+  const res = await app.handle(new Request('http://commons.test/api/v1/auth/callback/google?code=x&state=y'));
+  assert.equal(res.status, 302);
+  const loc = new URL(res.headers.get('location') || 'http://commons.test/');
+  assert.equal(loc.pathname, '/');
+  assert.equal(loc.searchParams.get('error'), 'google');
 });
 
 test('oauth start sends pkce and state', async () => {

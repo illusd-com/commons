@@ -15,11 +15,29 @@ export function randomToken(bytes = 32): string {
 }
 
 export async function verifyGoogleIdToken(idToken: string, audience: string): Promise<JWTPayload> {
-  const { payload } = await jwtVerify(idToken, googleJwks, {
-    issuer: ['https://accounts.google.com', 'accounts.google.com'],
-    audience,
-  });
-  return payload;
+  try {
+    const { payload } = await jwtVerify(idToken, googleJwks, {
+      issuer: ['https://accounts.google.com', 'accounts.google.com'],
+      audience,
+      clockTolerance: 60,
+    });
+    if (!payload.sub) throw new HttpError(401, 'google');
+    return payload;
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(401, 'google');
+  }
+}
+
+/**
+ * The Android button flow puts this nonce in the ID token. When the client sends one,
+ * it must come back unchanged. Omitted nonces stay valid so an older app build can still
+ * exchange a token.
+ */
+export function requireGoogleNonce(payload: JWTPayload, nonce: unknown): void {
+  if (nonce == null || nonce === '') return;
+  if (typeof nonce !== 'string' || nonce.length < 8 || nonce.length > 128) throw new HttpError(401, 'google');
+  if (typeof payload.nonce !== 'string' || payload.nonce !== nonce) throw new HttpError(401, 'google');
 }
 
 export async function exchangeGoogleCode(args: {
