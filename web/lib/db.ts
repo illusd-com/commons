@@ -24,9 +24,22 @@ export async function ensureSchema(db: Client): Promise<void> {
   for (const sql of SCHEMA) {
     await db.execute(sql);
   }
-  for (const col of ['refresh_hash TEXT', 'family_id TEXT', 'access_expires_at INTEGER', 'step_up_at INTEGER', 'last_seen_at INTEGER']) {
+  const alters = [
+    'ALTER TABLE sessions ADD COLUMN refresh_hash TEXT',
+    'ALTER TABLE sessions ADD COLUMN family_id TEXT',
+    'ALTER TABLE sessions ADD COLUMN access_expires_at INTEGER',
+    'ALTER TABLE sessions ADD COLUMN step_up_at INTEGER',
+    'ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER',
+    'ALTER TABLE rooms ADD COLUMN ec1 INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE rooms ADD COLUMN ec1_epoch INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE messages ADD COLUMN expires_at INTEGER',
+    'ALTER TABLE messages ADD COLUMN thread_only INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE room_members ADD COLUMN read_receipts INTEGER',
+    'ALTER TABLE polls ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0',
+  ];
+  for (const sql of alters) {
     try {
-      await db.execute(`ALTER TABLE sessions ADD COLUMN ${col}`);
+      await db.execute(sql);
     } catch {
       /* column already present */
     }
