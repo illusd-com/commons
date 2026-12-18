@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { api } from './api';
 import { Icon, IconButton, IconLink } from './Icon';
+import { setAmbient } from './glassTheme';
 import { uploadImage, useLocale } from './useCommons';
 
 type Msg = {
@@ -98,6 +99,8 @@ export function ChatRoom({ id }: { id: string }) {
   const [reacting, setReacting] = useState<string | null>(null);
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [viewer, setViewer] = useState<string | null>(null);
+  const [panel, setPanel] = useState<null | 'threads' | 'box' | 'members' | 'security'>(null);
+  const [members, setMembers] = useState<{ identityId: string; displayName: string; role: string }[]>([]);
   const [me, setMe] = useState('');
   const [title, setTitle] = useState('');
   const [status, setStatus] = useState('');
@@ -138,6 +141,15 @@ export function ChatRoom({ id }: { id: string }) {
     const poll = window.setInterval(() => void load(), 4000);
     return () => { ev.close(); window.clearInterval(poll); };
   }, [id]);
+
+  useEffect(() => { if (title) setAmbient(title); }, [title]);
+
+  useEffect(() => {
+    if (panel !== 'members' || !communityId) return;
+    void api<{ members: { identityId: string; displayName: string; role: string }[] }>(`/api/v1/communities/${communityId}/members`)
+      .then((d) => setMembers(d.members))
+      .catch(() => setMembers([]));
+  }, [panel, communityId]);
 
   useEffect(() => {
     const el = box.current;
@@ -282,6 +294,7 @@ export function ChatRoom({ id }: { id: string }) {
         ) : (
           <>
             <IconButton label={t('chat.search')} onClick={() => setSearching(true)}><Icon name="search" /></IconButton>
+            <IconButton label={t('inspector.open')} onClick={() => setPanel((p) => (p ? null : 'threads'))}><Icon name="message" /></IconButton>
             <IconButton label={t('common.more')} onClick={() => setMore((v) => !v)}><Icon name="more" /></IconButton>
           </>
         )}
@@ -315,7 +328,7 @@ export function ChatRoom({ id }: { id: string }) {
               >
                 {!mine && start ? <div className="sender">{m.sender?.displayName}</div> : null}
                 <div
-                  className={`bubble ${m.kind === 'sticker' ? 'sticker' : ''} ${m.kind === 'voice' ? 'voice' : ''} ${m.kind === 'image' ? 'photo' : ''}`}
+                  className={`bubble ${m.kind === 'sticker' ? 'sticker' : ''} ${m.kind === 'voice' ? 'voice' : ''} ${m.kind === 'image' ? 'photo' : ''} ${m.id.startsWith('local-') ? 'prism' : ''}`}
                   onContextMenu={(e) => { e.preventDefault(); setMenu(m); }}
                 >
                   {m.replyTo ? <div className="faint">{t('chat.reply')}</div> : null}
@@ -422,6 +435,33 @@ export function ChatRoom({ id }: { id: string }) {
         </div>
       ) : null}
       {viewer ? <div className="menu" onClick={() => setViewer(null)}><img alt="" src={viewer} style={{ maxWidth: '92vw', maxHeight: '80vh', margin: 'auto' }} /></div> : null}
+      {panel ? (
+        <>
+          <button type="button" className="inspector-scrim" aria-label={t('common.close')} onClick={() => setPanel(null)} />
+          <aside className="inspector" aria-label={t('inspector.open')}>
+            <div className="inspector-tabs">
+              {(['threads', 'box', 'members', 'security'] as const).map((key) => (
+                <button key={key} type="button" className={panel === key ? 'chip on' : 'chip'} onClick={() => setPanel(key)}>{t(`inspector.${key}`)}</button>
+              ))}
+              <button type="button" className="chip" onClick={() => setPanel(null)}>{t('common.close')}</button>
+            </div>
+            {panel === 'threads' ? (
+              msgs.some((m) => m.replyTo) ? msgs.filter((m) => m.replyTo).map((m) => <p key={m.id}>{m.body}</p>) : <p className="muted">{t('inspector.threadsEmpty')}</p>
+            ) : null}
+            {panel === 'box' ? (
+              msgs.some((m) => m.attachments.some((a) => a.url))
+                ? msgs.flatMap((m) => m.attachments.filter((a) => a.url).map((a) => <button key={a.mediaId} className="shot" onClick={() => a.url && setViewer(a.url)}><img alt="" src={a.url} /></button>))
+                : <p className="muted">{t('inspector.boxEmpty')}</p>
+            ) : null}
+            {panel === 'members' ? (
+              communityId
+                ? members.map((member) => <div className="item" key={member.identityId}><strong>{member.displayName}</strong><span className="faint">{member.role}</span></div>)
+                : <p>{title}</p>
+            ) : null}
+            {panel === 'security' ? <p className="muted">{t('inspector.ec1')}</p> : null}
+          </aside>
+        </>
+      ) : null}
     </div>
   );
 }
