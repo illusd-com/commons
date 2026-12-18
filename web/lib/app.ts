@@ -77,6 +77,7 @@ import {
   pollEvents,
   postMessage,
   readMediaBytes,
+  roomRtc,
   readNotifications,
   recommendations,
   removeFriend,
@@ -535,6 +536,7 @@ async function dispatch(bag: Bag, method: string, parts: string[], url: URL, bod
   if (a === 'rooms' && b && c === 'messages' && method === 'POST') return postMessage(bag, b, body);
   if (a === 'rooms' && b && c === 'read' && method === 'POST') return markRead(bag, b, Number(body.seq ?? 0));
   if (a === 'rooms' && b && c === 'typing' && method === 'POST') return setTyping(bag, b);
+  if (a === 'rooms' && b && c === 'rtc' && (method === 'GET' || method === 'POST')) return roomRtc(bag, b, method, body);
   if (a === 'rooms' && b && c === 'prefs' && method === 'POST') return setPrefs(bag, b, body);
   if (a === 'messages' && b && method === 'POST' && !c) return actOnMessage(bag, b, body);
   if (a === 'messages' && b && c === 'reactions' && d && method === 'PUT') return setReaction(bag, b, decodeURIComponent(d), true);

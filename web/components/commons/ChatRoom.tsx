@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { decryptMessage, encryptMessage, loadOrCreateIdentity, recallSecret, rememberSecret, unwrapSecret, wrapSecret, type Envelope } from '@/lib/ec1';
 import { ApiError, api } from './api';
+import { CallStage, useCall } from './CallSession';
 import { Icon, IconButton, IconLink } from './Icon';
 import { setAmbient } from './glassTheme';
 import { Inspector } from './Inspector';
+import { StickerStudio } from './StickerStudio';
 import { uploadImage, useLocale } from './useCommons';
 
 type Msg = {
@@ -111,6 +113,7 @@ const QUICK = ['👍', '❤️', '😂'];
 
 export function ChatRoom({ id }: { id: string }) {
   const { t, locale } = useLocale();
+  const call = useCall();
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState('');
   const [reply, setReply] = useState<Msg | null>(null);
@@ -290,6 +293,11 @@ export function ChatRoom({ id }: { id: string }) {
   }, [panel, communityId]);
 
   useEffect(() => {
+    call.setViewing(id);
+    return () => call.setViewing(null);
+  }, [id, call.setViewing]);
+
+  useEffect(() => {
     const el = box.current;
     if (!el || !stickBottom.current) return;
     el.scrollTop = el.scrollHeight;
@@ -362,7 +370,7 @@ export function ChatRoom({ id }: { id: string }) {
       expiresAt: ttl > 0 ? Date.now() + ttl * 1000 : null,
       reactions: [],
       attachments: [],
-      meta: null,
+      meta: typeof extra.stickerId === 'string' ? { stickerId: extra.stickerId } : null,
     };
     setMsgs((m) => [...m, optimistic]);
     try {
@@ -471,6 +479,8 @@ export function ChatRoom({ id }: { id: string }) {
           <IconButton label={t('common.close')} onClick={() => { setSearching(false); setQuery(''); }}><Icon name="close" /></IconButton>
         ) : (
           <>
+            <IconButton label={t('call.voice')} onClick={() => void call.join(id, title || t('tabs.chats'), false)}><Icon name="mic" /></IconButton>
+            <IconButton label={t('call.video')} onClick={() => void call.join(id, title || t('tabs.chats'), true)}><Icon name="video" /></IconButton>
             <IconButton label={t('chat.search')} onClick={() => setSearching(true)}><Icon name="search" /></IconButton>
             <IconButton label={t('inspector.open')} onClick={() => setPanel((p) => (p ? null : 'threads'))}><Icon name="message" /></IconButton>
             <IconButton label={t('common.more')} onClick={() => setMore((v) => !v)}><Icon name="more" /></IconButton>
@@ -484,6 +494,7 @@ export function ChatRoom({ id }: { id: string }) {
           </div>
         ) : null}
       </header>
+      <CallStage roomId={id} />
       <div className="messages" ref={box}>
         <div data-older="" className="older-sentinel" />
         {shown.map((m, i) => {
@@ -517,8 +528,10 @@ export function ChatRoom({ id }: { id: string }) {
                   {m.expiresAt ? <em className="faint">{t('chat.expires')}</em> : null}
                   {(m.kind === 'poll' || m.meta?.pollId) && m.state !== 'recalled' ? <PollCard roomId={id} poll={polls.find((p) => p.id === m.meta?.pollId || p.messageId === m.id)} onVoted={load} /> : null}
                   {m.meta?.preview?.title ? <a href={m.meta.preview.url}>{m.meta.preview.title}</a> : null}
-                  {m.meta?.stickerId ? <img alt={m.meta.stickerId} src={stickers.find((s) => s.id === m.meta?.stickerId)?.src || ''} width={96} height={96} /> : null}
-                  {m.attachments.map((a) => <button key={a.mediaId} className="shot" onClick={() => a.url && setViewer(a.url)}><img alt="" src={a.url || ''} /></button>)}
+                  {m.kind === 'sticker' ? (() => {
+                    const src = m.attachments[0]?.url || stickers.find((s) => s.id === m.meta?.stickerId)?.src || '';
+                    return src ? <img alt={m.meta?.stickerId || t('chats.sticker')} src={src} width={112} height={112} /> : null;
+                  })() : m.attachments.map((a) => <button key={a.mediaId} className="shot" onClick={() => a.url && setViewer(a.url)}><img alt="" src={a.url || ''} /></button>)}
                   {m.kind === 'voice' && m.attachments[0]?.url ? <VoiceNote src={m.attachments[0].url} durationMs={m.meta?.durationMs || m.attachments[0].durationMs} rate={speed} label={t('chats.voice')} /> : null}
                 </div>
                 <div className="under">
@@ -544,10 +557,10 @@ export function ChatRoom({ id }: { id: string }) {
         </div>
       ) : null}
       <div className="composer-dock">
-        {attach ? (
+        {attach && !stickersOpen ? (
           <div className="attach-sheet glass">
             <IconButton label={t('chats.photo')} onClick={() => fileRef.current?.click()}><Icon name="photo" /></IconButton>
-            <IconButton label={t('chats.sticker')} onClick={() => setStickersOpen((v) => !v)}><Icon name="sticker" /></IconButton>
+            <IconButton label={t('chats.sticker')} onClick={() => setStickersOpen(true)}><Icon name="sticker" /></IconButton>
             <IconButton label={t('communities.polls')} onClick={() => setPollOpen((v) => !v)}><Icon name="poll" /></IconButton>
             {communityId ? (
               <>
@@ -581,13 +594,16 @@ export function ChatRoom({ id }: { id: string }) {
           </form>
         ) : null}
         {stickersOpen ? (
-          <div className="sticker-row glass">
-            {stickers.map((s) => (
-              <button key={s.id} type="button" className="sticker-pick" onClick={() => { setStickersOpen(false); setAttach(false); void send({ kind: 'sticker', stickerId: s.id, body: '' }); }}>
-                <img alt={s.id} src={s.src} width={56} height={56} />
-              </button>
-            ))}
-          </div>
+          <StickerStudio
+            packs={stickers}
+            onPick={(stickerId) => { setStickersOpen(false); setAttach(false); void send({ kind: 'sticker', stickerId, body: '' }); }}
+            onSend={async (stickerId, file) => {
+              const mediaId = await uploadImage(file);
+              setStickersOpen(false);
+              setAttach(false);
+              await send({ kind: 'sticker', stickerId, mediaIds: [mediaId], body: '' });
+            }}
+          />
         ) : null}
         <div className="composer-tools">
           <select aria-label={t('chat.ttl')} value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
@@ -608,6 +624,9 @@ export function ChatRoom({ id }: { id: string }) {
           }} />
           <IconButton className={attach ? 'open' : ''} label={attach ? t('common.close') : t('chat.attach')} onClick={() => { setAttach((v) => !v); setStickersOpen(false); }}>
             <Icon name="plus" />
+          </IconButton>
+          <IconButton label={t('chats.sticker')} onClick={() => { setStickersOpen((v) => !v); setAttach(false); }}>
+            <Icon name="sticker" />
           </IconButton>
           <textarea aria-label={t('chat.placeholder')} placeholder={t('chat.placeholder')} value={text} rows={1} onChange={(e) => { setText(e.target.value); void api(`/api/v1/rooms/${id}/typing`, { method: 'POST', body: '{}' }); void api(`/api/v1/rooms/${id}/prefs`, { method: 'POST', body: JSON.stringify({ draft: e.target.value }) }); }} />
           <button
