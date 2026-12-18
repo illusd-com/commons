@@ -189,6 +189,10 @@ export function sessionDevice(platform: string | null, userAgent: string | null)
 }
 
 async function kindPreview(bag: Bag, identityId: string, kind: string, text: string): Promise<string> {
+  if (kind === 'ec1') {
+    const row = await one<{ locale: string }>(bag.db, `SELECT locale FROM profiles WHERE realm = ? AND identity_id = ?`, [bag.actor.realm, identityId]);
+    return tr(normalizeLocale(row?.locale), 'chats.ec1');
+  }
   const trimmed = text.trim();
   if (trimmed) return trimmed.slice(0, 80);
   const row = await one<{ locale: string }>(bag.db, `SELECT locale FROM profiles WHERE realm = ? AND identity_id = ?`, [bag.actor.realm, identityId]);
@@ -282,6 +286,7 @@ export async function housekeeping(db: Client, now: number) {
   await run(db, `DELETE FROM typing WHERE until_ms < ?`, [now]);
   await run(db, `DELETE FROM service_nonces WHERE expires_at < ?`, [now]);
   await run(db, `DELETE FROM refresh_seen WHERE expires_at < ?`, [now]);
+  await run(db, `DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?`, [now]);
   await run(db, `INSERT INTO meta (k, v) VALUES ('housekeeping', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, [String(now)]);
 }
 
@@ -762,7 +767,7 @@ function communityJson(c: Row) {
   };
 }
 
-async function messageJson(bag: Bag, row: Row, staffView: boolean) {
+async function messageJson(bag: Bag, row: Row, staffView: boolean, communityId: string | null = null) {
   const state = s(row.state);
   const recalled = state === 'recalled';
   const hidden = state === 'hidden' && !staffView;
@@ -771,10 +776,24 @@ async function messageJson(bag: Bag, row: Row, staffView: boolean) {
     bag.actor.realm,
     s(row.id),
   ]);
-  let sender: ReturnType<typeof publicProfile> | null = null;
+  let sender: (ReturnType<typeof publicProfile> & { nickname: string | null; role: string | null }) | null = null;
   if (row.sender_id) {
     const p = await profile(bag.db, bag.actor.realm, s(row.sender_id));
-    if (p) sender = publicProfile(p, bag.actor.identityId);
+    if (p) {
+      let nickname: string | null = null;
+      let role: string | null = null;
+      if (communityId) {
+        const mem = await one<Row>(bag.db, `SELECT nickname FROM community_members WHERE realm = ? AND community_id = ? AND identity_id = ?`, [
+          bag.actor.realm,
+          communityId,
+          s(row.sender_id),
+        ]);
+        nickname = mem?.nickname ? s(mem.nickname) : null;
+        const owner = await one<{ owner_id: string | null }>(bag.db, `SELECT owner_id FROM communities WHERE realm = ? AND id = ?`, [bag.actor.realm, communityId]);
+        role = (await roleOf(bag.db, bag.actor.realm, communityId, s(row.sender_id), owner?.owner_id ? s(owner.owner_id) : null)) || 'member';
+      }
+      sender = { ...publicProfile(p, bag.actor.identityId), nickname, role };
+    }
   }
   return {
     id: s(row.id),
@@ -787,6 +806,7 @@ async function messageJson(bag: Bag, row: Row, staffView: boolean) {
     replyTo: row.reply_to ? s(row.reply_to) : null,
     threadRoot: row.thread_root ? s(row.thread_root) : null,
     pinned: n(row.pinned) === 1,
+    expiresAt: row.expires_at ? n(row.expires_at) : null,
     seq: n(row.seq),
     rev: n(row.rev),
     createdAt: n(row.created_at),
@@ -812,12 +832,12 @@ export async function listChats(bag: Bag) {
   const id = bag.actor.identityId;
   const rooms = await q<Row>(
     bag.db,
-    `SELECT r.*, rm.pinned, rm.archived, rm.draft, rm.notify, rm.last_read_seq, rm.muted_until
+    `SELECT r.*, rm.pinned, rm.archived, rm.draft, rm.notify, rm.last_read_seq, rm.muted_until, rm.read_receipts
      FROM room_members rm
      JOIN rooms r ON r.realm = rm.realm AND r.id = rm.room_id
      WHERE rm.realm = ? AND rm.identity_id = ? AND rm.left_at IS NULL AND r.status = 'active' AND r.type != 'community'
      UNION
-     SELECT r.*, 0, 0, NULL, cm.notify, COALESCE(rm.last_read_seq, 0), NULL
+     SELECT r.*, 0, 0, NULL, cm.notify, COALESCE(rm.last_read_seq, 0), NULL, rm.read_receipts
      FROM community_members cm
      JOIN rooms r ON r.realm = cm.realm AND r.community_id = cm.community_id AND r.type = 'community' AND r.status = 'active'
      LEFT JOIN room_members rm ON rm.realm = r.realm AND rm.room_id = r.id AND rm.identity_id = cm.identity_id
@@ -830,8 +850,8 @@ export async function listChats(bag: Bag) {
   for (const room of rooms) {
     const last = await one<Row>(
       bag.db,
-      `SELECT body, kind, sender_id, seq, created_at, state FROM messages WHERE realm = ? AND room_id = ? AND state = 'ok' ORDER BY seq DESC LIMIT 1`,
-      [realm, s(room.id)],
+      `SELECT body, kind, sender_id, seq, created_at, state FROM messages WHERE realm = ? AND room_id = ? AND state = 'ok' AND COALESCE(thread_only, 0) = 0 AND (expires_at IS NULL OR expires_at > ?) ORDER BY seq DESC LIMIT 1`,
+      [realm, s(room.id), bag.now],
     );
     const read = n(room.last_read_seq);
     const unreadRow = await one<{ n: number }>(
@@ -865,8 +885,18 @@ export async function listChats(bag: Bag) {
       draft: room.draft ? s(room.draft) : '',
       notify: n(room.notify) !== 0,
       mutedUntil: room.muted_until ? n(room.muted_until) : null,
+      ec1: n(room.ec1) === 1,
+      ec1Epoch: n(room.ec1_epoch),
+      slowModeSec: n(room.slow_mode_sec),
+      readReceipts: room.read_receipts == null ? null : n(room.read_receipts) === 1,
       lastMessage: last
-        ? { body: s(last.body).slice(0, 140), kind: s(last.kind), seq: n(last.seq), createdAt: n(last.created_at), senderId: last.sender_id ? s(last.sender_id) : null }
+        ? {
+            body: s(last.kind) === 'ec1' ? '' : s(last.body).slice(0, 140),
+            kind: s(last.kind),
+            seq: n(last.seq),
+            createdAt: n(last.created_at),
+            senderId: last.sender_id ? s(last.sender_id) : null,
+          }
         : null,
       unread: n(unreadRow?.n),
       lastMessageAt: room.last_message_at ? n(room.last_message_at) : n(room.created_at),
@@ -973,6 +1003,8 @@ export async function getRoom(bag: Bag, id: string) {
       communityId: room.community_id ? s(room.community_id) : null,
       ownerId: room.owner_id ? s(room.owner_id) : null,
       slowModeSec: n(room.slow_mode_sec),
+      ec1: n(room.ec1) === 1,
+      ec1Epoch: n(room.ec1_epoch),
     },
     pinned: pinned.map((p) => s(p.id)),
     messages: messages.messages,
@@ -987,8 +1019,14 @@ export async function listMessages(bag: Bag, roomId: string, opts: { before?: nu
     [bag.actor.realm, bag.actor.identityId, room.community_id ? s(room.community_id) : roomId],
   );
   const staffView = room.community_id ? await staff(bag, s(room.community_id)) : bag.actor.admin;
-  const args: (string | number)[] = [bag.actor.realm, roomId, bag.actor.identityId];
-  let where = `m.realm = ? AND m.room_id = ? AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.realm = m.realm AND h.message_id = m.id AND h.identity_id = ?)`;
+  const communityId = room.community_id ? s(room.community_id) : null;
+  await run(
+    bag.db,
+    `DELETE FROM messages WHERE realm = ? AND room_id = ? AND expires_at IS NOT NULL AND expires_at <= ?`,
+    [bag.actor.realm, roomId, bag.now],
+  );
+  const args: (string | number)[] = [bag.actor.realm, roomId, bag.actor.identityId, bag.now];
+  let where = `m.realm = ? AND m.room_id = ? AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.realm = m.realm AND h.message_id = m.id AND h.identity_id = ?) AND (m.expires_at IS NULL OR m.expires_at > ?)`;
   if (mute && !staffView) {
     where += ` AND m.created_at <= ?`;
     args.push(n(mute.muted_at));
@@ -997,7 +1035,7 @@ export async function listMessages(bag: Bag, roomId: string, opts: { before?: nu
   if (opts.thread) {
     where += ` AND (m.id = ? OR m.thread_root = ?)`;
     args.push(opts.thread, opts.thread);
-  }
+  } else where += ` AND COALESCE(m.thread_only, 0) = 0`;
   if (opts.before) {
     where += ` AND m.seq < ?`;
     args.push(opts.before);
@@ -1016,22 +1054,23 @@ export async function listMessages(bag: Bag, roomId: string, opts: { before?: nu
   const blockedIds = new Set(blocks.map((b) => s(b.blocked_id)));
   for (const row of rows.reverse()) {
     if (row.sender_id && blockedIds.has(s(row.sender_id)) && !staffView) continue;
-    visible.push(await messageJson(bag, row, staffView));
+    visible.push(await messageJson(bag, row, staffView, communityId));
   }
   return { messages: visible };
 }
 
 export async function searchMessages(bag: Bag, roomId: string, query: string) {
-  await memberRoom(bag, roomId);
+  const room = await memberRoom(bag, roomId);
   const qtext = query.trim().slice(0, 80);
   if (qtext.length < 2) return { messages: [] };
   const rows = await q<Row>(
     bag.db,
-    `SELECT * FROM messages WHERE realm = ? AND room_id = ? AND state = 'ok' AND body LIKE ? ORDER BY seq DESC LIMIT 40`,
-    [bag.actor.realm, roomId, `%${qtext.replace(/[%_]/g, '')}%`],
+    `SELECT * FROM messages WHERE realm = ? AND room_id = ? AND state = 'ok' AND kind != 'ec1' AND body LIKE ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY seq DESC LIMIT 40`,
+    [bag.actor.realm, roomId, `%${qtext.replace(/[%_]/g, '')}%`, bag.now],
   );
   const messages = [];
-  for (const row of rows) messages.push(await messageJson(bag, row, false));
+  const communityId = room.community_id ? s(room.community_id) : null;
+  for (const row of rows) messages.push(await messageJson(bag, row, false, communityId));
   return { messages };
 }
 
@@ -1078,7 +1117,7 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
       bag.actor.identityId,
       clientMsgId,
     ]);
-    if (existing) return messageJson(bag, existing, false);
+    if (existing) return messageJson(bag, existing, false, room.community_id ? s(room.community_id) : null);
   }
   const scope = room.community_id ? s(room.community_id) : roomId;
   const muted = await one(bag.db, `SELECT 1 AS x FROM mutes WHERE realm = ? AND identity_id = ? AND scope IN ('*', ?)`, [
@@ -1097,23 +1136,31 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
     if (last && bag.now - n(last.created_at) < slow * 1000) throw new HttpError(429, 'slow');
   }
   const kind = typeof body.kind === 'string' ? body.kind : 'text';
-  if (!['text', 'image', 'sticker', 'voice', 'announce'].includes(kind)) throw new HttpError(400, 'invalid');
+  if (!['text', 'image', 'sticker', 'voice', 'announce', 'ec1', 'poll'].includes(kind)) throw new HttpError(400, 'invalid');
   if (kind === 'announce') {
     if (!room.community_id || !(await staff(bag, s(room.community_id)))) throw new HttpError(403, 'forbidden');
   }
   let text = typeof body.body === 'string' ? body.body : '';
-  const max = s(room.type) === 'community' ? 500 : 4000;
-  if (text.length > max) throw new HttpError(400, 'invalid');
-  if (s(prof.age_group) === 'minor' && containsLink(text)) throw new HttpError(400, 'minorLinks');
-  const filter = room.keyword_filter ? s(room.keyword_filter) : null;
-  const communityFilter = room.community_id
-    ? (await one<{ keyword_filter: string | null }>(bag.db, `SELECT keyword_filter FROM communities WHERE realm = ? AND id = ?`, [bag.actor.realm, s(room.community_id)]))?.keyword_filter
-    : null;
-  if (hitKeyword(filter, text) || hitKeyword(communityFilter ? s(communityFilter) : null, text)) throw new HttpError(400, 'keyword');
-  const verdict = await precheckText(text, bag.fetchImpl, bag.env.COMMONS_MODERATION_URL);
-  if (verdict === 'deny') throw new HttpError(400, 'keyword');
-  text = maskText(text);
-  const handles = mentionsOf(text);
+  const ec1 = kind === 'ec1';
+  let verdict: 'ok' | 'hold' | 'deny' = 'ok';
+  if (ec1) {
+    if (n(room.ec1) !== 1) throw new HttpError(400, 'invalid');
+    if (Number(body.epoch) !== n(room.ec1_epoch)) throw new HttpError(400, 'invalid');
+    if (text.length < 2 || text.length > 12000) throw new HttpError(400, 'invalid');
+  } else {
+    const max = s(room.type) === 'community' ? 500 : 4000;
+    if (text.length > max) throw new HttpError(400, 'invalid');
+    if (s(prof.age_group) === 'minor' && containsLink(text)) throw new HttpError(400, 'minorLinks');
+    const filter = room.keyword_filter ? s(room.keyword_filter) : null;
+    const communityFilter = room.community_id
+      ? (await one<{ keyword_filter: string | null }>(bag.db, `SELECT keyword_filter FROM communities WHERE realm = ? AND id = ?`, [bag.actor.realm, s(room.community_id)]))?.keyword_filter
+      : null;
+    if (hitKeyword(filter, text) || hitKeyword(communityFilter ? s(communityFilter) : null, text)) throw new HttpError(400, 'keyword');
+    verdict = await precheckText(text, bag.fetchImpl, bag.env.COMMONS_MODERATION_URL);
+    if (verdict === 'deny') throw new HttpError(400, 'keyword');
+    text = maskText(text);
+  }
+  const handles = ec1 ? [] : mentionsOf(text);
   const mentionIds: string[] = [];
   for (const handle of handles) {
     const p = await one<{ identity_id: string }>(bag.db, `SELECT identity_id FROM profiles WHERE realm = ? AND lower(handle) = ?`, [bag.actor.realm, handle]);
@@ -1121,6 +1168,9 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
   }
   let meta: Record<string, unknown> = {};
   if (kind === 'sticker' && typeof body.stickerId === 'string') meta.stickerId = body.stickerId.slice(0, 40);
+  if (typeof body.pollId === 'string') meta.pollId = body.pollId.slice(0, 80);
+  if (body.silent === true) meta.silent = true;
+  if (ec1) meta.epoch = n(room.ec1_epoch);
   if (kind === 'text' && s(prof.age_group) !== 'minor') {
     const preview = await previewFor(bag, text);
     if (preview) meta.preview = preview;
@@ -1135,6 +1185,9 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
   }
   const replyTo = typeof body.replyTo === 'string' ? body.replyTo : null;
   let threadRoot: string | null = null;
+  const threadOnly = body.inThread === true && replyTo ? 1 : 0;
+  const ttl = Number(body.ttlSec);
+  const expiresAt = ttl === 30 || ttl === 300 || ttl === 3600 ? bag.now + ttl * 1000 : null;
   if (replyTo) {
     const parent = await one<Row>(bag.db, `SELECT id, thread_root FROM messages WHERE realm = ? AND room_id = ? AND id = ?`, [bag.actor.realm, roomId, replyTo]);
     if (parent) threadRoot = parent.thread_root ? s(parent.thread_root) : s(parent.id);
@@ -1150,11 +1203,12 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
       args: [bag.now, bag.actor.realm, roomId],
     });
     seq = n(seqRs.rows[0]?.last_seq);
+    if (ec1 && Number(body.seq) !== seq) throw new HttpError(409, 'seq');
     const revRs = await tx.execute({ sql: `UPDATE realm_counters SET rev = rev + 1 WHERE realm = ? RETURNING rev`, args: [bag.actor.realm] });
     rev = n(revRs.rows[0]?.rev);
     await tx.execute({
-      sql: `INSERT INTO messages (realm, id, room_id, sender_id, kind, body, state, reply_to, thread_root, pinned, mentions, meta, seq, rev, client_msg_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO messages (realm, id, room_id, sender_id, kind, body, state, reply_to, thread_root, pinned, mentions, meta, seq, rev, client_msg_id, created_at, expires_at, thread_only)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         bag.actor.realm,
         messageId,
@@ -1172,6 +1226,8 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
         rev,
         clientMsgId,
         bag.now,
+        expiresAt,
+        threadOnly,
       ],
     });
     let pos = 0;
@@ -1192,7 +1248,7 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
         bag.actor.identityId,
         clientMsgId,
       ]);
-      if (existing) return messageJson(bag, existing, false);
+      if (existing) return messageJson(bag, existing, false, room.community_id ? s(room.community_id) : null);
     }
     throw err;
   }
@@ -1214,7 +1270,7 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
       : `SELECT identity_id, notify FROM room_members WHERE realm = ? AND room_id = ? AND left_at IS NULL`,
     [bag.actor.realm, s(room.type) === 'community' ? s(room.community_id) : roomId],
   );
-  if (!held) for (const member of members) {
+  if (!held && meta.silent !== true) for (const member of members) {
     const mid = s(member.identity_id);
     if (mid === bag.actor.identityId) continue;
     const mentioned = mentionIds.includes(mid);
@@ -1223,7 +1279,7 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
     }
   }
   const stored = await one<Row>(bag.db, `SELECT * FROM messages WHERE realm = ? AND id = ?`, [bag.actor.realm, messageId]);
-  return messageJson(bag, stored!, false);
+  return messageJson(bag, stored!, false, room.community_id ? s(room.community_id) : null);
 }
 
 export async function actOnMessage(bag: Bag, id: string, body: Row) {
@@ -1307,7 +1363,7 @@ export async function actOnMessage(bag: Bag, id: string, body: Row) {
   } else throw new HttpError(400, 'invalid');
   await feed(bag.db, bag.actor.realm, rev, `room:${s(row.room_id)}`, 'message.changed', { id, rev }, bag.now);
   const stored = await one<Row>(bag.db, `SELECT * FROM messages WHERE realm = ? AND id = ?`, [bag.actor.realm, id]);
-  return stored ? messageJson(bag, stored, isStaff || bag.actor.admin) : { ok: true };
+  return stored ? messageJson(bag, stored, isStaff || bag.actor.admin, room?.community_id ? s(room.community_id) : null) : { ok: true };
 }
 
 export async function setReaction(bag: Bag, id: string, emoji: string, on: boolean) {
@@ -1348,7 +1404,13 @@ export async function markRead(bag: Bag, roomId: string, seq: number) {
      ON CONFLICT(realm, room_id, identity_id) DO UPDATE SET last_read_seq = MAX(last_read_seq, excluded.last_read_seq), last_delivered_seq = MAX(last_delivered_seq, excluded.last_delivered_seq)`,
     [bag.actor.realm, roomId, bag.actor.identityId, bag.now, seq, seq],
   );
-  if (n(prof.read_receipts) === 1) {
+  const member = await one<{ read_receipts: number | null }>(
+    bag.db,
+    `SELECT read_receipts FROM room_members WHERE realm = ? AND room_id = ? AND identity_id = ?`,
+    [bag.actor.realm, roomId, bag.actor.identityId],
+  );
+  const share = member && member.read_receipts != null ? n(member.read_receipts) === 1 : n(prof.read_receipts) === 1;
+  if (share) {
     const rev = await bump(bag.db, bag.actor.realm);
     await feed(bag.db, bag.actor.realm, rev, `room:${roomId}`, 'read', { roomId, identityId: bag.actor.identityId, seq }, bag.now);
   }
@@ -1401,6 +1463,20 @@ export async function setPrefs(bag: Bag, roomId: string, body: Row) {
   if (typeof body.draft === 'string') {
     await run(bag.db, `UPDATE room_members SET draft = ? WHERE realm = ? AND room_id = ? AND identity_id = ?`, [
       body.draft.slice(0, 4000),
+      bag.actor.realm,
+      roomId,
+      bag.actor.identityId,
+    ]);
+  }
+  if (body.readReceipts === null) {
+    await run(bag.db, `UPDATE room_members SET read_receipts = NULL WHERE realm = ? AND room_id = ? AND identity_id = ?`, [
+      bag.actor.realm,
+      roomId,
+      bag.actor.identityId,
+    ]);
+  } else if (typeof body.readReceipts === 'boolean') {
+    await run(bag.db, `UPDATE room_members SET read_receipts = ? WHERE realm = ? AND room_id = ? AND identity_id = ?`, [
+      body.readReceipts ? 1 : 0,
       bag.actor.realm,
       roomId,
       bag.actor.identityId,
@@ -1622,9 +1698,9 @@ export async function createPoll(bag: Bag, communityId: string, body: Row) {
   }
   await run(
     bag.db,
-    `INSERT INTO polls (realm, id, community_id, room_id, message_id, question, options_json, multiple, closes_at, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [bag.actor.realm, id, communityId, roomId, messageId, question, JSON.stringify(options), body.multiple ? 1 : 0, typeof body.closesAt === 'number' ? body.closesAt : null, bag.actor.identityId, bag.now],
+    `INSERT INTO polls (realm, id, community_id, room_id, message_id, question, options_json, multiple, anonymous, closes_at, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [bag.actor.realm, id, communityId, roomId, messageId, question, JSON.stringify(options), body.multiple ? 1 : 0, body.anonymous ? 1 : 0, typeof body.closesAt === 'number' ? body.closesAt : null, bag.actor.identityId, bag.now],
   );
   return { pollId: id };
 }
@@ -1649,6 +1725,8 @@ export async function listPolls(bag: Bag, communityId: string) {
       question: s(poll.question),
       options: (JSON.parse(s(poll.options_json)) as string[]).map((option) => pollOption(option, locale)),
       multiple: n(poll.multiple) === 1,
+      anonymous: n(poll.anonymous) === 1,
+      messageId: poll.message_id ? s(poll.message_id) : null,
       closesAt: poll.closes_at ? n(poll.closes_at) : null,
       counts: votes.map((v) => ({ option: n(v.option_index), count: n(v.n) })),
       mine: mine.map((v) => n(v.option_index)),
@@ -1661,26 +1739,44 @@ export async function listPolls(bag: Bag, communityId: string) {
 export async function votePoll(bag: Bag, pollId: string, optionIndex: number) {
   const poll = await one<Row>(bag.db, `SELECT * FROM polls WHERE realm = ? AND id = ?`, [bag.actor.realm, pollId]);
   if (!poll) throw new HttpError(404, 'notFound');
-  const mem = await one(bag.db, `SELECT 1 AS x FROM community_members WHERE realm = ? AND community_id = ? AND identity_id = ? AND status = 'active'`, [
-    bag.actor.realm,
-    s(poll.community_id),
-    bag.actor.identityId,
-  ]);
-  if (!mem) throw new HttpError(404, 'notFound');
+  if (s(poll.community_id)) {
+    const mem = await one(bag.db, `SELECT 1 AS x FROM community_members WHERE realm = ? AND community_id = ? AND identity_id = ? AND status = 'active'`, [
+      bag.actor.realm,
+      s(poll.community_id),
+      bag.actor.identityId,
+    ]);
+    if (!mem && !bag.actor.admin) throw new HttpError(404, 'notFound');
+  } else if (poll.room_id) await memberRoom(bag, s(poll.room_id));
+  else throw new HttpError(404, 'notFound');
   if (poll.closes_at && n(poll.closes_at) < bag.now) throw new HttpError(403, 'forbidden');
   const options = JSON.parse(s(poll.options_json)) as string[];
   if (optionIndex < 0 || optionIndex >= options.length) throw new HttpError(400, 'invalid');
-  if (n(poll.multiple) !== 1) {
-    await run(bag.db, `DELETE FROM poll_votes WHERE realm = ? AND poll_id = ? AND identity_id = ?`, [bag.actor.realm, pollId, bag.actor.identityId]);
+  const already = await one(
+    bag.db,
+    `SELECT 1 AS x FROM poll_votes WHERE realm = ? AND poll_id = ? AND identity_id = ? AND option_index = ?`,
+    [bag.actor.realm, pollId, bag.actor.identityId, optionIndex],
+  );
+  if (n(poll.multiple) === 1 && already) {
+    await run(bag.db, `DELETE FROM poll_votes WHERE realm = ? AND poll_id = ? AND identity_id = ? AND option_index = ?`, [
+      bag.actor.realm,
+      pollId,
+      bag.actor.identityId,
+      optionIndex,
+    ]);
+  } else {
+    if (n(poll.multiple) !== 1) {
+      await run(bag.db, `DELETE FROM poll_votes WHERE realm = ? AND poll_id = ? AND identity_id = ?`, [bag.actor.realm, pollId, bag.actor.identityId]);
+    }
+    await run(bag.db, `INSERT OR IGNORE INTO poll_votes (realm, poll_id, identity_id, option_index, created_at) VALUES (?, ?, ?, ?, ?)`, [
+      bag.actor.realm,
+      pollId,
+      bag.actor.identityId,
+      optionIndex,
+      bag.now,
+    ]);
   }
-  await run(bag.db, `INSERT OR IGNORE INTO poll_votes (realm, poll_id, identity_id, option_index, created_at) VALUES (?, ?, ?, ?, ?)`, [
-    bag.actor.realm,
-    pollId,
-    bag.actor.identityId,
-    optionIndex,
-    bag.now,
-  ]);
-  return listPolls(bag, s(poll.community_id));
+  if (s(poll.community_id)) return listPolls(bag, s(poll.community_id));
+  return listRoomPolls(bag, s(poll.room_id));
 }
 
 export async function createEvent(bag: Bag, communityId: string, body: Row) {
@@ -2107,6 +2203,308 @@ export async function pollEvents(bag: Bag, after: number) {
     events: rows.map((r) => ({ rev: n(r.rev), type: s(r.type), payload: JSON.parse(s(r.payload)), createdAt: n(r.created_at) })),
     typing: typing.map((t) => ({ roomId: s(t.room_id), identityId: s(t.identity_id) })),
   };
+}
+
+function publicJwkOk(value: unknown): value is { kty: string; crv: string; x: string; y: string } {
+  if (!value || typeof value !== 'object') return false;
+  const o = value as Row;
+  if (o.d) return false;
+  return o.kty === 'EC' && o.crv === 'P-256' && typeof o.x === 'string' && typeof o.y === 'string' && s(o.x).length < 200 && s(o.y).length < 200;
+}
+
+async function audienceIds(bag: Bag, room: Row): Promise<string[]> {
+  if (s(room.type) === 'community' && room.community_id) {
+    const rows = await q<{ identity_id: string }>(bag.db, `SELECT identity_id FROM community_members WHERE realm = ? AND community_id = ? AND status = 'active'`, [
+      bag.actor.realm,
+      s(room.community_id),
+    ]);
+    return rows.map((r) => s(r.identity_id));
+  }
+  const rows = await q<{ identity_id: string }>(bag.db, `SELECT identity_id FROM room_members WHERE realm = ? AND room_id = ? AND left_at IS NULL`, [
+    bag.actor.realm,
+    s(room.id),
+  ]);
+  return rows.map((r) => s(r.identity_id));
+}
+
+export async function publishEc1Key(bag: Bag, body: Row) {
+  const deviceId = typeof body.deviceId === 'string' ? body.deviceId.slice(0, 80) : '';
+  if (!deviceId || !publicJwkOk(body.publicJwk)) throw new HttpError(400, 'invalid');
+  const jwk = body.publicJwk;
+  await run(
+    bag.db,
+    `INSERT INTO ec1_keys (realm, identity_id, device_id, public_jwk, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(realm, identity_id, device_id) DO UPDATE SET public_jwk = excluded.public_jwk`,
+    [bag.actor.realm, bag.actor.identityId, deviceId, JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }), bag.now],
+  );
+  return { ok: true };
+}
+
+async function ec1KeyList(bag: Bag, room: Row) {
+  const ids = await audienceIds(bag, room);
+  if (!ids.length) return [];
+  const marks = ids.map(() => '?').join(',');
+  const rows = await q<Row>(
+    bag.db,
+    `SELECT k.identity_id, k.device_id, k.public_jwk, p.display_name
+     FROM ec1_keys k LEFT JOIN profiles p ON p.realm = k.realm AND p.identity_id = k.identity_id
+     WHERE k.realm = ? AND k.identity_id IN (${marks})`,
+    [bag.actor.realm, ...ids],
+  );
+  return rows.map((r) => ({
+    identityId: s(r.identity_id),
+    deviceId: s(r.device_id),
+    publicJwk: JSON.parse(s(r.public_jwk)) as { kty: string; crv: string; x: string; y: string },
+    displayName: r.display_name ? s(r.display_name) : '',
+  }));
+}
+
+export async function getRoomEc1(bag: Bag, roomId: string, deviceId: string) {
+  const room = await memberRoom(bag, roomId);
+  const enabled = n(room.ec1) === 1;
+  const epoch = n(room.ec1_epoch);
+  const keys = await ec1KeyList(bag, room);
+  let wrapperId: string | null = null;
+  let wrapperDevice: string | null = null;
+  let myWrap: string | null = null;
+  if (enabled && epoch > 0) {
+    const ep = await one<Row>(bag.db, `SELECT wrapper_id, wrapper_device FROM ec1_epochs WHERE realm = ? AND room_id = ? AND epoch = ?`, [
+      bag.actor.realm,
+      roomId,
+      epoch,
+    ]);
+    wrapperId = ep ? s(ep.wrapper_id) : null;
+    wrapperDevice = ep ? s(ep.wrapper_device) : null;
+    if (deviceId) {
+      const wrap = await one<{ wrap: string }>(
+        bag.db,
+        `SELECT wrap FROM ec1_wraps WHERE realm = ? AND room_id = ? AND epoch = ? AND identity_id = ? AND device_id = ?`,
+        [bag.actor.realm, roomId, epoch, bag.actor.identityId, deviceId.slice(0, 80)],
+      );
+      myWrap = wrap ? s(wrap.wrap) : null;
+    }
+  }
+  return { enabled, epoch, wrapperId, wrapperDevice, myWrap, keys };
+}
+
+export async function saveEc1Wraps(bag: Bag, roomId: string, body: Row) {
+  const room = await memberRoom(bag, roomId);
+  const deviceId = typeof body.deviceId === 'string' ? body.deviceId.slice(0, 80) : '';
+  const wraps = Array.isArray(body.wraps) ? body.wraps : [];
+  if (!deviceId || wraps.length === 0) throw new HttpError(400, 'invalid');
+  const members = new Set(await audienceIds(bag, room));
+  if (!members.has(bag.actor.identityId)) throw new HttpError(403, 'forbidden');
+  let epoch = n(room.ec1_epoch);
+  if (n(room.ec1) !== 1) {
+    epoch = 1;
+    await run(bag.db, `INSERT INTO ec1_epochs (realm, room_id, epoch, wrapper_id, wrapper_device, created_at) VALUES (?, ?, 1, ?, ?, ?)`, [
+      bag.actor.realm,
+      roomId,
+      bag.actor.identityId,
+      deviceId,
+      bag.now,
+    ]);
+    await run(bag.db, `UPDATE rooms SET ec1 = 1, ec1_epoch = 1 WHERE realm = ? AND id = ?`, [bag.actor.realm, roomId]);
+  }
+  for (const item of wraps.slice(0, 500)) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Row;
+    const identityId = typeof row.identityId === 'string' ? row.identityId.slice(0, 80) : '';
+    const dev = typeof row.deviceId === 'string' ? row.deviceId.slice(0, 80) : '';
+    const wrap = typeof row.wrap === 'string' ? row.wrap.slice(0, 8000) : '';
+    if (!identityId || !dev || !wrap || !members.has(identityId)) continue;
+    await run(bag.db, `INSERT OR IGNORE INTO ec1_wraps (realm, room_id, epoch, identity_id, device_id, wrap) VALUES (?, ?, ?, ?, ?, ?)`, [
+      bag.actor.realm,
+      roomId,
+      epoch,
+      identityId,
+      dev,
+      wrap,
+    ]);
+  }
+  return getRoomEc1(bag, roomId, deviceId);
+}
+
+function noteJson(row: Row) {
+  return {
+    id: s(row.id),
+    roomId: s(row.room_id),
+    authorId: s(row.author_id),
+    title: s(row.title),
+    body: s(row.body),
+    pinned: n(row.pinned) === 1,
+    createdAt: n(row.created_at),
+    updatedAt: n(row.updated_at),
+  };
+}
+
+export async function listNotes(bag: Bag, roomId: string) {
+  await memberRoom(bag, roomId);
+  const rows = await q<Row>(bag.db, `SELECT * FROM room_notes WHERE realm = ? AND room_id = ? ORDER BY pinned DESC, updated_at DESC LIMIT 50`, [
+    bag.actor.realm,
+    roomId,
+  ]);
+  return { notes: rows.map(noteJson) };
+}
+
+export async function createNote(bag: Bag, roomId: string, body: Row) {
+  await memberRoom(bag, roomId);
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 80) : '';
+  const textBody = typeof body.body === 'string' ? body.body.slice(0, 8000) : '';
+  if (!title && !textBody) throw new HttpError(400, 'invalid');
+  const id = crypto.randomUUID();
+  await run(bag.db, `INSERT INTO room_notes (realm, id, room_id, author_id, title, body, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`, [
+    bag.actor.realm,
+    id,
+    roomId,
+    bag.actor.identityId,
+    title,
+    textBody,
+    bag.now,
+    bag.now,
+  ]);
+  const row = await one<Row>(bag.db, `SELECT * FROM room_notes WHERE realm = ? AND id = ?`, [bag.actor.realm, id]);
+  return noteJson(row!);
+}
+
+async function noteAccess(bag: Bag, roomId: string, noteId: string) {
+  const room = await memberRoom(bag, roomId);
+  const note = await one<Row>(bag.db, `SELECT * FROM room_notes WHERE realm = ? AND room_id = ? AND id = ?`, [bag.actor.realm, roomId, noteId]);
+  if (!note) throw new HttpError(404, 'notFound');
+  const mine = s(note.author_id) === bag.actor.identityId;
+  const owner = s(room.owner_id) === bag.actor.identityId || bag.actor.admin;
+  const mod = room.community_id ? await staff(bag, s(room.community_id)) : false;
+  return { note, canWrite: mine || owner || mod };
+}
+
+export async function patchNote(bag: Bag, roomId: string, noteId: string, body: Row) {
+  const { note, canWrite } = await noteAccess(bag, roomId, noteId);
+  if (!canWrite) throw new HttpError(403, 'forbidden');
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 80) : s(note.title);
+  const textBody = typeof body.body === 'string' ? body.body.slice(0, 8000) : s(note.body);
+  const pinned = typeof body.pinned === 'boolean' ? (body.pinned ? 1 : 0) : n(note.pinned);
+  await run(bag.db, `UPDATE room_notes SET title = ?, body = ?, pinned = ?, updated_at = ? WHERE realm = ? AND id = ?`, [
+    title,
+    textBody,
+    pinned,
+    bag.now,
+    bag.actor.realm,
+    noteId,
+  ]);
+  const row = await one<Row>(bag.db, `SELECT * FROM room_notes WHERE realm = ? AND id = ?`, [bag.actor.realm, noteId]);
+  return noteJson(row!);
+}
+
+export async function deleteNote(bag: Bag, roomId: string, noteId: string) {
+  const { canWrite } = await noteAccess(bag, roomId, noteId);
+  if (!canWrite) throw new HttpError(403, 'forbidden');
+  await run(bag.db, `DELETE FROM room_notes WHERE realm = ? AND id = ?`, [bag.actor.realm, noteId]);
+  return { ok: true };
+}
+
+export async function listRoomPolls(bag: Bag, roomId: string) {
+  await memberRoom(bag, roomId);
+  const locale = await viewerLocale(bag);
+  const polls = await q<Row>(bag.db, `SELECT * FROM polls WHERE realm = ? AND room_id = ? ORDER BY created_at DESC LIMIT 40`, [bag.actor.realm, roomId]);
+  const out = [];
+  for (const poll of polls) {
+    const votes = await q<Row>(bag.db, `SELECT option_index, COUNT(*) AS n FROM poll_votes WHERE realm = ? AND poll_id = ? GROUP BY option_index`, [
+      bag.actor.realm,
+      s(poll.id),
+    ]);
+    const mine = await q<Row>(bag.db, `SELECT option_index FROM poll_votes WHERE realm = ? AND poll_id = ? AND identity_id = ?`, [
+      bag.actor.realm,
+      s(poll.id),
+      bag.actor.identityId,
+    ]);
+    out.push({
+      id: s(poll.id),
+      question: s(poll.question),
+      options: (JSON.parse(s(poll.options_json)) as string[]).map((option) => pollOption(option, locale)),
+      multiple: n(poll.multiple) === 1,
+      anonymous: n(poll.anonymous) === 1,
+      messageId: poll.message_id ? s(poll.message_id) : null,
+      closesAt: poll.closes_at ? n(poll.closes_at) : null,
+      counts: votes.map((v) => ({ option: n(v.option_index), count: n(v.n) })),
+      mine: mine.map((v) => n(v.option_index)),
+      createdAt: n(poll.created_at),
+    });
+  }
+  return { polls: out };
+}
+
+export async function createRoomPoll(bag: Bag, roomId: string, body: Row) {
+  const room = await memberRoom(bag, roomId);
+  const question = typeof body.question === 'string' ? body.question.trim().slice(0, 140) : '';
+  const options = Array.isArray(body.options) ? body.options.map((o) => String(o).trim().slice(0, 80)).filter(Boolean).slice(0, 8) : [];
+  if (!question || options.length < 2) throw new HttpError(400, 'invalid');
+  const id = crypto.randomUUID();
+  const posted = await postMessage(bag, roomId, { kind: 'poll', body: question, pollId: id, clientMsgId: `poll-${id}` });
+  await run(
+    bag.db,
+    `INSERT INTO polls (realm, id, community_id, room_id, message_id, question, options_json, multiple, anonymous, closes_at, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+    [
+      bag.actor.realm,
+      id,
+      room.community_id ? s(room.community_id) : '',
+      roomId,
+      posted.id,
+      question,
+      JSON.stringify(options),
+      body.multiple ? 1 : 0,
+      body.anonymous ? 1 : 0,
+      bag.actor.identityId,
+      bag.now,
+    ],
+  );
+  return { pollId: id, messageId: posted.id };
+}
+
+export async function listAlbum(bag: Bag, roomId: string) {
+  await memberRoom(bag, roomId);
+  const rows = await q<Row>(
+    bag.db,
+    `SELECT m.id AS message_id, m.created_at, a.media_id
+     FROM messages m JOIN attachments a ON a.realm = m.realm AND a.message_id = m.id
+     WHERE m.realm = ? AND m.room_id = ? AND m.kind = 'image' AND m.state = 'ok' AND (m.expires_at IS NULL OR m.expires_at > ?)
+     ORDER BY m.created_at DESC LIMIT 200`,
+    [bag.actor.realm, roomId, bag.now],
+  );
+  const images = [];
+  for (const row of rows) {
+    const mediaId = s(row.media_id);
+    const exp = bag.now + 5 * 60 * 1000;
+    const sig = await signMedia(bag.env.AUTH_SECRET, mediaId, exp);
+    images.push({ messageId: s(row.message_id), mediaId, createdAt: n(row.created_at), url: `/api/v1/media/${mediaId}/file?exp=${exp}&sig=${sig}` });
+  }
+  return { images };
+}
+
+export async function setRoomSlow(bag: Bag, roomId: string, seconds: number) {
+  const room = await memberRoom(bag, roomId);
+  const allowed = bag.actor.admin || (room.community_id ? await staff(bag, s(room.community_id)) : s(room.owner_id) === bag.actor.identityId);
+  if (!allowed) throw new HttpError(403, 'forbidden');
+  const sec = Math.max(0, Math.min(3600, Math.trunc(Number(seconds)) || 0));
+  await run(bag.db, `UPDATE rooms SET slow_mode_sec = ? WHERE realm = ? AND id = ?`, [sec, bag.actor.realm, roomId]);
+  return { slowModeSec: sec };
+}
+
+export async function setCommunityNick(bag: Bag, communityId: string, nickname: string) {
+  const mem = await one(bag.db, `SELECT 1 AS x FROM community_members WHERE realm = ? AND community_id = ? AND identity_id = ? AND status = 'active'`, [
+    bag.actor.realm,
+    communityId,
+    bag.actor.identityId,
+  ]);
+  if (!mem) throw new HttpError(404, 'notFound');
+  const name = nickname.trim().slice(0, 40);
+  await run(bag.db, `UPDATE community_members SET nickname = ? WHERE realm = ? AND community_id = ? AND identity_id = ?`, [
+    name || null,
+    bag.actor.realm,
+    communityId,
+    bag.actor.identityId,
+  ]);
+  return { nickname: name || null };
 }
 
 export function makeStore(db: Client, env: Env): MediaStore {

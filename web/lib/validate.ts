@@ -6,13 +6,19 @@ const id = str(80);
 
 const messageBody = z
   .object({
-    kind: z.enum(['text', 'image', 'sticker', 'voice', 'announce']).optional(),
-    body: str(4000).optional(),
+    kind: z.enum(['text', 'image', 'sticker', 'voice', 'announce', 'ec1', 'poll']).optional(),
+    body: str(12000).optional(),
     mediaIds: z.array(id).max(10).optional(),
     stickerId: str(40).optional(),
     replyTo: id.optional(),
     clientMsgId: str(80).optional(),
     mentions: z.array(str(40)).max(20).optional(),
+    seq: z.number().int().optional(),
+    epoch: z.number().int().optional(),
+    ttlSec: z.union([z.literal(0), z.literal(30), z.literal(300), z.literal(3600)]).optional(),
+    silent: z.boolean().optional(),
+    inThread: z.boolean().optional(),
+    pollId: id.optional(),
   })
 ;
 
@@ -44,7 +50,7 @@ const mePatch = z
 
 function schemaFor(method: string, parts: string[]): z.ZodType | null {
   const [a, b, c, d] = parts;
-  if (a === 'auth' && b === 'google' && method === 'POST') return z.object({ idToken: str(8000) });
+  if (a === 'auth' && b === 'google' && method === 'POST') return z.object({ idToken: str(8000), nonce: str(128).min(8).optional() });
   if (a === 'auth' && b === 'refresh' && method === 'POST') return z.object({ refreshToken: str(200) });
   if (a === 'auth' && (b === 'logout' || b === 'logout-all' || b === 'step-up') && method === 'POST') return z.object({});
   if (a === 'me' && method === 'PATCH' && !b) return mePatch;
@@ -72,7 +78,14 @@ function schemaFor(method: string, parts: string[]): z.ZodType | null {
   if (a === 'rooms' && c === 'read' && method === 'POST') return z.object({ seq: z.number() });
   if (a === 'rooms' && c === 'typing' && method === 'POST') return z.object({});
   if (a === 'rooms' && c === 'prefs' && method === 'POST') {
-    return z.object({ notify: z.boolean().optional(), pinned: z.boolean().optional(), archived: z.boolean().optional(), draft: str(4000).nullable().optional(), mutedUntil: z.number().nullable().optional() });
+    return z.object({
+      notify: z.boolean().optional(),
+      pinned: z.boolean().optional(),
+      archived: z.boolean().optional(),
+      draft: str(4000).nullable().optional(),
+      mutedUntil: z.number().nullable().optional(),
+      readReceipts: z.boolean().nullable().optional(),
+    });
   }
   if (a === 'messages' && method === 'POST' && !c) {
     return z.object({ action: str(20), reason: str(200).optional(), body: str(4000).optional(), roomId: id.optional() });
@@ -84,7 +97,23 @@ function schemaFor(method: string, parts: string[]): z.ZodType | null {
   if (a === 'communities' && (c === 'leave' || c === 'invites') && method === 'POST') return z.object({});
   if (a === 'communities' && c === 'rooms' && method === 'POST') return z.object({ name: str(40), topic: str(200).optional() });
   if (a === 'communities' && c === 'polls' && method === 'POST') {
-    return z.object({ question: str(200), options: z.array(str(80)).min(2).max(8), multiple: z.boolean().optional(), roomId: id.optional(), closesAt: z.number().optional() });
+    return z.object({ question: str(200), options: z.array(str(80)).min(2).max(8), multiple: z.boolean().optional(), anonymous: z.boolean().optional(), roomId: id.optional(), closesAt: z.number().optional() });
+  }
+  if (a === 'communities' && c === 'nickname' && method === 'PUT') return z.object({ nickname: str(40) });
+  if (a === 'rooms' && c === 'polls' && method === 'POST') {
+    return z.object({ question: str(200), options: z.array(str(80)).min(2).max(8), multiple: z.boolean().optional(), anonymous: z.boolean().optional() });
+  }
+  if (a === 'rooms' && c === 'notes' && method === 'POST' && !d) return z.object({ title: str(80).optional(), body: str(8000).optional() });
+  if (a === 'rooms' && c === 'notes' && d && method === 'PATCH') return z.object({ title: str(80).optional(), body: str(8000).optional(), pinned: z.boolean().optional() });
+  if (a === 'rooms' && c === 'slow' && method === 'POST') return z.object({ seconds: z.number().int().min(0).max(3600) });
+  if (a === 'rooms' && c === 'ec1' && method === 'POST') {
+    return z.object({
+      deviceId: id,
+      wraps: z.array(z.object({ identityId: id, deviceId: id, wrap: str(8000) })).min(1).max(500),
+    });
+  }
+  if (a === 'ec1' && b === 'keys' && method === 'PUT') {
+    return z.object({ deviceId: id, publicJwk: z.object({ kty: str(10), crv: str(20), x: str(200), y: str(200) }) });
   }
   if (a === 'communities' && c === 'events' && method === 'POST') {
     return z.object({ title: str(80), body: str(500).optional(), place: str(120).optional(), startsAt: z.number(), endsAt: z.number().optional(), roomId: id.optional() });

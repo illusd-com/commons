@@ -20,7 +20,8 @@ export type IconName =
   | 'video'
   | 'screen'
   | 'phone'
-  | 'file';
+  | 'file'
+  | 'lock';
 
 export function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
   return (
@@ -165,6 +166,13 @@ function mark(name: IconName): ReactNode {
         <>
           <path d="M7 3.5h6.2L19 9.2V20a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 20V5A1.5 1.5 0 0 1 7.5 3.5H7z" />
           <path d="M13 3.6V9h5.4" />
+        </>
+      );
+    case 'lock':
+      return (
+        <>
+          <rect x="5" y="10" width="14" height="10" rx="2" />
+          <path d="M8 10V7.5a4 4 0 0 1 8 0V10" />
         </>
       );
     default:

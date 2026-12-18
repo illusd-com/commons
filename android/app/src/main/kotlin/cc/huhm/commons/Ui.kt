@@ -45,7 +45,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,17 +68,18 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import androidx.navigation.navArgument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,7 +94,14 @@ fun CommonsNav(link: String?) {
     val nav = rememberNavController()
     NavHost(nav, startDestination = "boot") {
         composable("boot") { Boot(nav, link) }
-        composable("sign") { Sign(nav) }
+        composable(
+            route = "sign?notice={notice}",
+            arguments = listOf(navArgument("notice") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            }),
+        ) { entry -> Sign(nav, entry.arguments?.getString("notice")) }
         composable("onboarding") { Onboarding(nav) }
         composable("home") { Home(nav) }
         composable("chat/{id}") { entry -> Chat(nav, entry.arguments?.getString("id").orEmpty()) }
@@ -127,11 +137,25 @@ private fun Boot(nav: NavHostController, link: String?) {
                 shift.animateTo(0f, tween(640, easing = ease))
             }
         }
-        val dest = when {
-            api.token.isNullOrBlank() -> "sign"
-            else -> runCatching { withContext(Dispatchers.IO) { api.get("/api/v1/me") } }.getOrNull()?.let { me ->
+        val dest = if (api.token.isNullOrBlank()) {
+            "sign"
+        } else {
+            val meResult = runCatching { withContext(Dispatchers.IO) { api.get("/api/v1/me") } }
+            val me = meResult.getOrNull()
+            if (me != null) {
                 if (me.optBoolean("needsOnboarding")) "onboarding" else "home"
-            } ?: "sign"
+            } else {
+                val err = meResult.exceptionOrNull()
+                if (err is ApiException && (err.status == 401 || err.status == 403)) api.clearSession()
+                val notice = when (err) {
+                    is ApiException -> {
+                        val msg = err.message.orEmpty()
+                        if (msg.isBlank() || msg.startsWith("http ")) "intro.failed" else msg
+                    }
+                    else -> "intro.offline"
+                }
+                "sign?notice=${android.net.Uri.encode(notice)}"
+            }
         }
         val next = if (link?.startsWith("/add/") == true) "add/${link.removePrefix("/add/")}" else dest
         nav.navigate(next) { popUpTo("boot") { inclusive = true } }
@@ -154,15 +178,22 @@ private fun Boot(nav: NavHostController, link: String?) {
 }
 
 @Composable
-private fun Sign(nav: NavHostController) {
+private fun Sign(nav: NavHostController, notice: String? = null) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var error by remember { mutableStateOf("") }
+    val model: SignModel = viewModel()
     val t = remember { { key: String -> context.tr(key) } }
     val latin = Locale.getDefault().language == "en"
+    val noticeText = remember(notice) { if (notice.isNullOrBlank()) "" else resolveNotice(context, notice) }
+    val shown = if (model.busy) "" else model.error.ifBlank { noticeText }
+    LaunchedEffect(model.signedIn) {
+        if (model.signedIn) nav.navigate("boot") { popUpTo("sign?notice={notice}") { inclusive = true } }
+    }
     Box(Modifier.fillMaxSize().background(commonsPaper())) {
         LineWaves(Modifier.fillMaxSize(), commonsInk().copy(alpha = 0.4f))
-        Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Spacer(Modifier.height(36.dp))
             Text(t("land_kicker"), fontFamily = commonsSans(), fontSize = 13.sp, letterSpacing = 2.sp, color = LocalPalette.current.mute)
             Text(t("splash.word"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 64.sp, letterSpacing = (-1.6).sp, color = commonsInk())
@@ -176,32 +207,24 @@ private fun Sign(nav: NavHostController) {
                 color = commonsInk(),
             )
             Spacer(Modifier.height(12.dp))
-            InkButton(onClick = {
-                scope.launch {
-                    val idToken = googleToken(context)
-                    if (idToken == null) { error = t("intro.missingGoogle"); return@launch }
-                    val res = withContext(Dispatchers.IO) {
-                        context.commonsApp.api.post("/api/v1/auth/google", JSONObject().put("idToken", idToken))
-                    }
-                    context.commonsApp.api.saveLogin(res)
-                    nav.navigate("boot") { popUpTo("sign") { inclusive = true } }
+            InkButton(onClick = { model.signIn(context) }) {
+                if (model.busy) {
+                    CircularProgressIndicator(Modifier.size(16.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
                 }
-            }) { Text(t("intro.signIn")) }
-            if (error.isNotEmpty()) Text(error, color = commonsInk())
+                Text(if (model.busy) t("intro.signingIn") else t("intro.signIn"))
+            }
+            if (shown.isNotEmpty()) {
+                Text(
+                    shown,
+                    color = commonsInk(),
+                    fontFamily = commonsSans(),
+                    fontSize = 15.sp,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
         }
     }
-}
-
-private suspend fun googleToken(context: android.content.Context): String? {
-    if (BuildConfig.GOOGLE_WEB_CLIENT_ID.isBlank()) return null
-    return runCatching {
-        val option = GetGoogleIdOption.Builder().setFilterByAuthorizedAccounts(false).setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID).build()
-        val req = GetCredentialRequest.Builder().addCredentialOption(option).build()
-        val result = CredentialManager.create(context).getCredential(context, req)
-        val cred = result.credential as? CustomCredential ?: return null
-        if (cred.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) return null
-        GoogleIdTokenCredential.createFrom(cred.data).idToken
-    }.getOrNull()
 }
 
 @Composable

@@ -66,7 +66,10 @@ The release APK is signed when `android/keystore.properties` exists, and with th
 ## What you still set up
 
 1. **Vercel**: new project, root directory `web`, the env vars above. Production host `commons.huhm.cc`.
-2. **Google Cloud**: an OAuth web client whose authorized redirect is `https://commons.huhm.cc/api/v1/auth/callback/google`. Put that client id in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and the Android `GOOGLE_WEB_CLIENT_ID`. Add the Android app’s SHA-1 if you use Credential Manager.
+2. **Google Cloud**: one project with a web client and an Android client.
+   - Web client authorized redirect: `https://commons.huhm.cc/api/v1/auth/callback/google`. Put that client id in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and the Android `GOOGLE_WEB_CLIENT_ID` (CI variable `COMMONS_GOOGLE_WEB_CLIENT_ID`). Production and the shipped app use `322193566752-he2652jiuis7huejj9pcvs54siaehk5e.apps.googleusercontent.com`. Credential Manager's server client id is this web client, not the Android client.
+   - Android client package `cc.huhm.commons`, release SHA-1 `46:B5:FA:DC:50:7D:9D:F9:3F:93:E9:E2:5F:02:F3:13:55:FF:71:80`, SHA-256 `44:47:90:1F:A3:70:68:EB:6D:08:29:5F:FE:FE:83:83:5C:F1:05:C5:B7:8B:37:7B:E0:2A:4A:F0:DA:7D:F0:7B`. A missing fingerprint makes the account sheet close after the account is chosen.
+   - Publish the OAuth consent screen, or list every Google account as a test user. Testing mode rejects everyone else after the account picker.
 3. **Turso**: database `commons` in org `illusd`, region `aws-ap-northeast-1`, then the URL and token.
 4. **Vercel Blob**: a private store and `BLOB_READ_WRITE_TOKEN` if you do not want media in the database.
 5. **Release keystore**: `COMMONS_KEYSTORE_B64`, `COMMONS_KEYSTORE_PASSWORD`, `COMMONS_KEY_ALIAS`, `COMMONS_KEY_PASSWORD`. Without them CI still builds a debug-signed release APK.

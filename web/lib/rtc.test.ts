@@ -31,10 +31,10 @@ test('mesh offer side, screen size, and performance modes', () => {
   assert.equal(SCREEN_VIDEO.width.ideal, 1920);
   assert.equal(SCREEN_VIDEO.height.ideal, 1080);
   assert.equal(SCREEN_VIDEO.frameRate.ideal, 60);
-  assert.equal(perfMode('lite'), 'lite');
-  assert.equal(perfMode('balanced'), 'balanced');
-  assert.equal(perfMode('nope'), 'full');
-  assert.deepEqual([speakEvery('lite'), speakEvery('balanced'), speakEvery('full')], [0, 500, 250]);
+  assert.equal(perfMode('save'), 'save');
+  assert.equal(perfMode('ultra'), 'ultra');
+  assert.equal(perfMode('nope'), 'balanced');
+  assert.deepEqual([speakEvery('save'), speakEvery('balanced'), speakEvery('ultra')], [0, 500, 250]);
 });
 
 test('file chunks round-trip and names stay on the leaf', () => {

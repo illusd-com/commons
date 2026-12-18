@@ -2,15 +2,18 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '@/components/commons/api';
+import { applyGlass, readGlass, type GlassMode } from '@/components/commons/glassTheme';
 import { Icon, IconLink } from '@/components/commons/Icon';
 import { useLocale, useMe, type Me } from '@/components/commons/useCommons';
 
 export default function Settings() {
   const { t, locale } = useLocale();
   const { me, status, reload } = useMe();
+  const [glass, setGlass] = useState<GlassMode>('balanced');
   const [blocked, setBlocked] = useState<{ displayName: string; identityId: string }[]>([]);
   const [sessions, setSessions] = useState<{ id: string; platform: string | null; current: boolean; device?: string; lastSeenAt?: number }[]>([]);
   const profile = me?.profile;
+  useEffect(() => { setGlass(readGlass()); }, []);
   useEffect(() => {
     if (status !== 'in') return;
     void api<{ blocked: { displayName: string; identityId: string }[] }>('/api/v1/blocks').then((d) => setBlocked(d.blocked)).catch(() => undefined);
@@ -36,6 +39,12 @@ export default function Settings() {
         <h2>{t('settings.theme')}</h2>
         <div className="row">
           {(['light', 'dark', 'system'] as const).map((item) => <button key={item} className="btn" onClick={() => theme(item)}>{t(`settings.${item}`)}</button>)}
+        </div>
+        <h2>{t('glass.performance')}</h2>
+        <div className="row">
+          {(['ultra', 'balanced', 'save'] as const).map((item) => (
+            <button key={item} className={glass === item ? 'btn primary' : 'btn'} onClick={() => { applyGlass(item); setGlass(item); }}>{t(`glass.${item}`)}</button>
+          ))}
         </div>
         <h2>{t('settings.privacy')}</h2>
         <label className="field">{t('settings.whoCanAdd')}

@@ -403,7 +403,7 @@ export function CallChrome({ children }: { children: ReactNode }) {
         return;
       }
       local.getVideoTracks().forEach((track) => { track.contentHint = 'motion'; });
-      const mode = perfMode(document.documentElement.dataset.perf);
+      const mode = perfMode(document.documentElement.dataset.glass);
       let ctx: AudioContext | null = null;
       let analyser: AnalyserNode | null = null;
       if (speakEvery(mode) > 0) {
@@ -428,7 +428,7 @@ export function CallChrome({ children }: { children: ReactNode }) {
         seen: new Set(),
         stop: false,
         busy: false,
-        speaking: mode === 'lite',
+        speaking: mode === 'save',
         ctx,
         analyser,
         meter: 0,

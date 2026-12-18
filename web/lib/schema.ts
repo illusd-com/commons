@@ -481,4 +481,43 @@ export const SCHEMA: string[] = [
     PRIMARY KEY (realm, id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_rtc_room ON rtc_signals(realm, room_id, created_at)`,
+  `CREATE TABLE IF NOT EXISTS ec1_keys (
+    realm TEXT NOT NULL,
+    identity_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    public_jwk TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, identity_id, device_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS ec1_epochs (
+    realm TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    epoch INTEGER NOT NULL,
+    wrapper_id TEXT NOT NULL,
+    wrapper_device TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, room_id, epoch)
+  )`,
+  `CREATE TABLE IF NOT EXISTS ec1_wraps (
+    realm TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    epoch INTEGER NOT NULL,
+    identity_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    wrap TEXT NOT NULL,
+    PRIMARY KEY (realm, room_id, epoch, identity_id, device_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS room_notes (
+    realm TEXT NOT NULL,
+    id TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (realm, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_notes_room ON room_notes(realm, room_id, pinned, updated_at)`,
 ];

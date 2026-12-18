@@ -1,16 +1,19 @@
 'use client';
 
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { api } from './api';
+import { decryptMessage, encryptMessage, loadOrCreateIdentity, recallSecret, rememberSecret, unwrapSecret, wrapSecret, type Envelope } from '@/lib/ec1';
+import { ApiError, api } from './api';
 import { CallStage, useCall } from './CallSession';
 import { Icon, IconButton, IconLink } from './Icon';
+import { setAmbient } from './glassTheme';
+import { Inspector } from './Inspector';
 import { StickerStudio } from './StickerStudio';
 import { uploadImage, useLocale } from './useCommons';
 
 type Msg = {
   id: string;
   senderId: string | null;
-  sender: { displayName: string } | null;
+  sender: { displayName: string; nickname?: string | null; role?: string | null } | null;
   kind: string;
   body: string;
   state: string;
@@ -19,9 +22,34 @@ type Msg = {
   seq: number;
   createdAt: number;
   editedAt: number | null;
+  expiresAt?: number | null;
   reactions: { emoji: string; identityId: string }[];
   attachments: { mediaId: string; url?: string; durationMs?: number | null }[];
-  meta: { stickerId?: string; preview?: { title?: string; url?: string }; waveform?: number[]; durationMs?: number } | null;
+  meta: { stickerId?: string; preview?: { title?: string; url?: string }; waveform?: number[]; durationMs?: number; pollId?: string; epoch?: number } | null;
+  hex?: string;
+  color?: string;
+  recipe?: string;
+  locked?: boolean;
+};
+
+type Poll = {
+  id: string;
+  messageId: string | null;
+  question: string;
+  options: string[];
+  multiple: boolean;
+  anonymous: boolean;
+  counts: { option: number; count: number }[];
+  mine: number[];
+};
+
+type Ec1State = {
+  enabled: boolean;
+  epoch: number;
+  wrapperId: string | null;
+  wrapperDevice: string | null;
+  myWrap: string | null;
+  keys: { identityId: string; deviceId: string; publicJwk: JsonWebKey }[];
 };
 
 function clock(seconds: number) {
@@ -101,11 +129,34 @@ export function ChatRoom({ id }: { id: string }) {
   const [reacting, setReacting] = useState<string | null>(null);
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [viewer, setViewer] = useState<string | null>(null);
+  const [panel, setPanel] = useState<null | 'threads' | 'box' | 'members' | 'security'>(null);
+  const [members, setMembers] = useState<{ identityId: string; displayName: string; role: string }[]>([]);
   const [me, setMe] = useState('');
   const [title, setTitle] = useState('');
   const [status, setStatus] = useState('');
   const [communityId, setCommunityId] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
+  const [silent, setSilent] = useState(false);
+  const [ttl, setTtl] = useState(0);
+  const [ec1On, setEc1On] = useState(false);
+  const [epoch, setEpoch] = useState(0);
+  const [slow, setSlow] = useState(0);
+  const [readMode, setReadMode] = useState<boolean | null>(null);
+  const [myJwk, setMyJwk] = useState<JsonWebKey | null>(null);
+  const [selected, setSelected] = useState<Msg | null>(null);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [threadMsgs, setThreadMsgs] = useState<Msg[]>([]);
+  const [polls, setPolls] = useState<Poll[]>([]);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [pollQ, setPollQ] = useState('');
+  const [pollOpts, setPollOpts] = useState('');
+  const [pollMulti, setPollMulti] = useState(false);
+  const [pollAnon, setPollAnon] = useState(false);
+  const deviceRef = useRef('');
+  const privRef = useRef<CryptoKey | null>(null);
+  const secretRef = useRef<Uint8Array | null>(null);
+  const rawRef = useRef<Msg[]>([]);
+  const seenRef = useRef(new Map<string, Msg>());
   const box = useRef<HTMLDivElement>(null);
   const rec = useRef<MediaRecorder | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -115,23 +166,113 @@ export function ChatRoom({ id }: { id: string }) {
   const stickBottom = useRef(true);
   msgsRef.current = msgs;
 
+  async function reveal(list: Msg[]) {
+    const secret = secretRef.current;
+    const out: Msg[] = [];
+    for (const m of list) {
+      if (m.kind !== 'ec1' || m.state === 'recalled' || !m.body || !secret) {
+        out.push(m);
+        continue;
+      }
+      const cacheKey = `${m.id}:${m.seq}:${m.body}`;
+      const cached = seenRef.current.get(cacheKey);
+      if (cached) {
+        out.push(cached);
+        continue;
+      }
+      try {
+        const env = JSON.parse(m.body) as Envelope;
+        const opened = await decryptMessage(secret, { roomId: id, senderId: m.senderId || '', epoch: Number(m.meta?.epoch || 0), seq: m.seq }, env);
+        const payload = opened.payload as { body?: string };
+        const next = { ...m, body: payload.body || '', hex: opened.hex, color: opened.color, recipe: opened.recipe };
+        seenRef.current.set(cacheKey, next);
+        out.push(next);
+      } catch {
+        out.push({ ...m, body: '', locked: true });
+      }
+    }
+    return out;
+  }
+
   async function load() {
     const data = await api<{ messages: Msg[] }>(`/api/v1/rooms/${id}/messages`);
-    setMsgs(data.messages);
+    rawRef.current = data.messages;
+    const shownMsgs = await reveal(data.messages);
+    setMsgs(shownMsgs);
     const last = data.messages.at(-1);
     if (last) await api(`/api/v1/rooms/${id}/read`, { method: 'POST', body: JSON.stringify({ seq: last.seq }) });
+    const pollData = await api<{ polls: Poll[] }>(`/api/v1/rooms/${id}/polls`).catch(() => ({ polls: [] as Poll[] }));
+    setPolls(pollData.polls);
+  }
+
+  async function refreshSecret(userId: string) {
+    const ident = await loadOrCreateIdentity(userId);
+    deviceRef.current = ident.deviceId;
+    privRef.current = ident.privateKey;
+    setMyJwk(ident.publicJwk);
+    await api('/api/v1/ec1/keys', { method: 'PUT', body: JSON.stringify({ deviceId: ident.deviceId, publicJwk: ident.publicJwk }) });
+    const state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1?device=${encodeURIComponent(ident.deviceId)}`);
+    setEc1On(state.enabled);
+    setEpoch(state.epoch || 0);
+    const cached = recallSecret(userId, id, state.epoch || 0);
+    if (cached) secretRef.current = cached;
+    else if (state.enabled && state.myWrap && state.wrapperId && state.wrapperDevice) {
+      const wrapper = state.keys.find((k) => k.identityId === state.wrapperId && k.deviceId === state.wrapperDevice);
+      if (wrapper) {
+        const secret = await unwrapSecret(ident.privateKey, wrapper.publicJwk, state.myWrap, `${id}|${state.epoch}|${userId}|${ident.deviceId}`);
+        secretRef.current = secret;
+        rememberSecret(userId, id, state.epoch, secret);
+      }
+    }
+    if (rawRef.current.length) setMsgs(await reveal(rawRef.current));
+  }
+
+  async function enableEc1() {
+    const priv = privRef.current;
+    if (!me || !priv || !myJwk) return;
+    let state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1?device=${encodeURIComponent(deviceRef.current)}`);
+    let secret = secretRef.current;
+    if (state.enabled && !secret) {
+      await refreshSecret(me);
+      secret = secretRef.current;
+      state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1?device=${encodeURIComponent(deviceRef.current)}`);
+    }
+    const nextEpoch = state.enabled ? state.epoch : 1;
+    if (!secret) {
+      if (state.enabled) return;
+      secret = crypto.getRandomValues(new Uint8Array(32));
+    }
+    const keys = state.keys.some((k) => k.deviceId === deviceRef.current) ? state.keys : [...state.keys, { identityId: me, deviceId: deviceRef.current, publicJwk: myJwk }];
+    const wraps = [];
+    for (const key of keys) {
+      wraps.push({
+        identityId: key.identityId,
+        deviceId: key.deviceId,
+        wrap: await wrapSecret(priv, key.publicJwk, secret, `${id}|${nextEpoch}|${key.identityId}|${key.deviceId}`),
+      });
+    }
+    state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1`, { method: 'POST', body: JSON.stringify({ deviceId: deviceRef.current, wraps }) });
+    secretRef.current = secret;
+    rememberSecret(me, id, state.epoch || nextEpoch, secret);
+    setEc1On(true);
+    setEpoch(state.epoch || nextEpoch);
   }
 
   useEffect(() => {
     stickBottom.current = true;
     exhausted.current = false;
-    void api<{ identity: { id: string } }>('/api/v1/me').then((m) => setMe(m.identity.id));
-    void api<{ chats: { id: string; title: string; communityId?: string | null; peer?: { statusMessage?: string } | null }[] }>('/api/v1/chats').then((d) => {
+    void api<{ identity: { id: string } }>('/api/v1/me').then((m) => {
+      setMe(m.identity.id);
+      void refreshSecret(m.identity.id);
+    });
+    void api<{ chats: { id: string; title: string; communityId?: string | null; peer?: { statusMessage?: string } | null; ec1?: boolean; ec1Epoch?: number; slowModeSec?: number; readReceipts?: boolean | null }[] }>('/api/v1/chats').then((d) => {
       const chat = d.chats.find((c) => c.id === id);
       if (!chat) return;
       setTitle(chat.title);
       setStatus(chat.peer?.statusMessage || '');
       setCommunityId(chat.communityId || null);
+      setSlow(chat.slowModeSec || 0);
+      setReadMode(chat.readReceipts ?? null);
     }).catch(() => undefined);
     void load();
     void api<{ packs: { stickers: { id: string; src: string }[] }[] }>('/api/v1/stickers').then((d) => setStickers(d.packs.flatMap((p) => p.stickers)));
@@ -141,6 +282,15 @@ export function ChatRoom({ id }: { id: string }) {
     const poll = window.setInterval(() => void load(), 4000);
     return () => { ev.close(); window.clearInterval(poll); };
   }, [id]);
+
+  useEffect(() => { if (title) setAmbient(title); }, [title]);
+
+  useEffect(() => {
+    if (panel !== 'members' || !communityId) return;
+    void api<{ members: { identityId: string; displayName: string; role: string }[] }>(`/api/v1/communities/${communityId}/members`)
+      .then((d) => setMembers(d.members))
+      .catch(() => setMembers([]));
+  }, [panel, communityId]);
 
   useEffect(() => {
     call.setViewing(id);
@@ -187,41 +337,72 @@ export function ChatRoom({ id }: { id: string }) {
     }
   }
 
+  function nextSeq() {
+    let max = 0;
+    for (const m of rawRef.current) if (!m.id.startsWith('local')) max = Math.max(max, m.seq);
+    return max + 1;
+  }
+
   async function send(extra: Record<string, unknown> = {}) {
-    const ownBody = typeof extra.body === 'string';
-    const body = ownBody ? extra.body as string : text;
-    const replyTo = reply?.id;
-    if (!ownBody) setText('');
-    setReply(null);
+    const { body: bodyOverride, replyTo: replyOverride, ...rest } = extra;
+    const body = typeof bodyOverride === 'string' ? bodyOverride : text;
+    const replyTo = typeof replyOverride === 'string' ? replyOverride : reply?.id;
+    if (typeof bodyOverride !== 'string') {
+      setText('');
+      setReply(null);
+    }
     setAttach(false);
     setStickersOpen(false);
     stickBottom.current = true;
+    const kind = String(rest.kind || 'text');
     const optimistic: Msg = {
       id: `local-${Date.now()}`,
       senderId: me,
       sender: { displayName: t('common.you') },
-      kind: String(extra.kind || 'text'),
+      kind,
       body,
       state: 'ok',
       replyTo: replyTo || null,
       pinned: false,
-      seq: (msgs.at(-1)?.seq || 0) + 1,
+      seq: nextSeq(),
       createdAt: Date.now(),
       editedAt: null,
+      expiresAt: ttl > 0 ? Date.now() + ttl * 1000 : null,
       reactions: [],
       attachments: [],
       meta: typeof extra.stickerId === 'string' ? { stickerId: extra.stickerId } : null,
     };
     setMsgs((m) => [...m, optimistic]);
     try {
-      await api(`/api/v1/rooms/${id}/messages`, {
-        method: 'POST',
-        body: JSON.stringify({ kind: extra.kind || 'text', body, replyTo, clientMsgId: optimistic.id, ...extra }),
-      });
+      const base = { replyTo, clientMsgId: optimistic.id, ttlSec: ttl, silent, ...rest };
+      if (ec1On && kind === 'text' && body.trim()) {
+        if (!secretRef.current) await refreshSecret(me);
+        const secret = secretRef.current;
+        if (!secret) throw new Error('ec1');
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const seq = nextSeq();
+          const sealed = await encryptMessage(secret, { roomId: id, senderId: me, epoch, seq }, { body });
+          try {
+            await api(`/api/v1/rooms/${id}/messages`, {
+              method: 'POST',
+              body: JSON.stringify({ ...base, kind: 'ec1', body: JSON.stringify(sealed.envelope), seq, epoch }),
+            });
+            break;
+          } catch (err) {
+            if (err instanceof ApiError && err.code === 'seq' && attempt < 2) {
+              await load();
+              continue;
+            }
+            throw err;
+          }
+        }
+      } else {
+        await api(`/api/v1/rooms/${id}/messages`, { method: 'POST', body: JSON.stringify({ ...base, kind, body }) });
+      }
       await load();
     } catch {
       setMsgs((m) => m.filter((x) => x.id !== optimistic.id));
-      if (!ownBody) setText(typeof body === 'string' ? body : '');
+      if (typeof bodyOverride !== 'string') setText(body);
     }
   }
 
@@ -266,7 +447,15 @@ export function ChatRoom({ id }: { id: string }) {
     return () => window.clearTimeout(handle);
   }, [query, searching, id]);
 
-  const shown = hits ?? msgs;
+  useEffect(() => {
+    if (!threadId) {
+      setThreadMsgs([]);
+      return;
+    }
+    void api<{ messages: Msg[] }>(`/api/v1/rooms/${id}/messages?thread=${encodeURIComponent(threadId)}`).then(async (d) => setThreadMsgs(await reveal(d.messages))).catch(() => undefined);
+  }, [threadId, id, epoch, msgs.length]);
+
+  const shown = (hits ?? msgs).filter((m) => !m.expiresAt || m.expiresAt > Date.now());
   const ready = text.trim().length > 0;
   const speedLabel = `${t('chat.speed')} ${speed}×`;
   const initial = (title || t('tabs.chats')).slice(0, 1);
@@ -282,7 +471,7 @@ export function ChatRoom({ id }: { id: string }) {
             <span className="avatar sm" aria-hidden>{initial}</span>
             <span>
               <strong>{title || t('tabs.chats')}</strong>
-              <em>{status}</em>
+              <em>{ec1On ? <span className="ec1-lock"><Icon name="lock" size={12} />{t('chat.locked')}</span> : status}</em>
             </span>
           </div>
         )}
@@ -293,6 +482,7 @@ export function ChatRoom({ id }: { id: string }) {
             <IconButton label={t('call.voice')} onClick={() => void call.join(id, title || t('tabs.chats'), false)}><Icon name="mic" /></IconButton>
             <IconButton label={t('call.video')} onClick={() => void call.join(id, title || t('tabs.chats'), true)}><Icon name="video" /></IconButton>
             <IconButton label={t('chat.search')} onClick={() => setSearching(true)}><Icon name="search" /></IconButton>
+            <IconButton label={t('inspector.open')} onClick={() => setPanel((p) => (p ? null : 'threads'))}><Icon name="message" /></IconButton>
             <IconButton label={t('common.more')} onClick={() => setMore((v) => !v)}><Icon name="more" /></IconButton>
           </>
         )}
@@ -325,14 +515,18 @@ export function ChatRoom({ id }: { id: string }) {
                 onPointerUp={() => { if (hold.current) clearTimeout(hold.current); }}
                 onPointerLeave={() => { if (hold.current) clearTimeout(hold.current); }}
               >
-                {!mine && start ? <div className="sender">{m.sender?.displayName}</div> : null}
+                {!mine && start ? <div className="sender">{m.sender?.nickname || m.sender?.displayName}{m.sender?.role && m.sender.role !== 'member' ? <span className="role-badge">{t(`communities.${m.sender.role}`)}</span> : null}</div> : null}
+                {m.color ? <button type="button" className="ec1-band" style={{ background: m.color }} aria-label={t('chat.fingerprint')} onClick={() => { setSelected(m); setPanel('security'); }} /> : null}
                 <div
-                  className={`bubble ${m.kind === 'sticker' ? 'sticker' : ''} ${m.kind === 'voice' ? 'voice' : ''} ${m.kind === 'image' ? 'photo' : ''}`}
+                  className={`bubble ${m.kind === 'sticker' ? 'sticker' : ''} ${m.kind === 'voice' ? 'voice' : ''} ${m.kind === 'image' ? 'photo' : ''} ${m.id.startsWith('local-') ? 'prism' : ''}`}
                   onContextMenu={(e) => { e.preventDefault(); setMenu(m); }}
                 >
                   {m.replyTo ? <div className="faint">{t('chat.reply')}</div> : null}
                   {m.state === 'recalled' ? <em>{m.sender?.displayName} {t('chats.recalled')}</em> : null}
-                  {m.state !== 'recalled' && m.kind === 'text' ? <p>{m.body}</p> : null}
+                  {m.locked ? <em>{t('chat.undecryptable')}</em> : null}
+                  {m.state !== 'recalled' && !m.locked && (m.kind === 'text' || m.kind === 'ec1') ? <p>{m.body}</p> : null}
+                  {m.expiresAt ? <em className="faint">{t('chat.expires')}</em> : null}
+                  {(m.kind === 'poll' || m.meta?.pollId) && m.state !== 'recalled' ? <PollCard roomId={id} poll={polls.find((p) => p.id === m.meta?.pollId || p.messageId === m.id)} onVoted={load} /> : null}
                   {m.meta?.preview?.title ? <a href={m.meta.preview.url}>{m.meta.preview.title}</a> : null}
                   {m.kind === 'sticker' ? (() => {
                     const src = m.attachments[0]?.url || stickers.find((s) => s.id === m.meta?.stickerId)?.src || '';
@@ -367,14 +561,9 @@ export function ChatRoom({ id }: { id: string }) {
           <div className="attach-sheet glass">
             <IconButton label={t('chats.photo')} onClick={() => fileRef.current?.click()}><Icon name="photo" /></IconButton>
             <IconButton label={t('chats.sticker')} onClick={() => setStickersOpen(true)}><Icon name="sticker" /></IconButton>
+            <IconButton label={t('communities.polls')} onClick={() => setPollOpen((v) => !v)}><Icon name="poll" /></IconButton>
             {communityId ? (
               <>
-                <IconButton label={t('communities.polls')} onClick={async () => {
-                  const question = window.prompt(t('communities.question'));
-                  if (!question) return;
-                  await api(`/api/v1/communities/${communityId}/polls`, { method: 'POST', body: JSON.stringify({ question, options: [t('communities.yes'), t('communities.no')], roomId: id }) });
-                  setAttach(false);
-                }}><Icon name="poll" /></IconButton>
                 <IconButton label={t('communities.events')} onClick={async () => {
                   const eventTitle = window.prompt(t('communities.eventTitle'));
                   if (!eventTitle) return;
@@ -384,6 +573,25 @@ export function ChatRoom({ id }: { id: string }) {
               </>
             ) : null}
           </div>
+        ) : null}
+        {pollOpen ? (
+          <form className="poll-form glass" onSubmit={async (e) => {
+            e.preventDefault();
+            const options = pollOpts.split('\n').map((s) => s.trim()).filter(Boolean);
+            if (!pollQ.trim() || options.length < 2) return;
+            await api(`/api/v1/rooms/${id}/polls`, { method: 'POST', body: JSON.stringify({ question: pollQ.trim(), options, multiple: pollMulti, anonymous: pollAnon }) });
+            setPollOpen(false);
+            setPollQ('');
+            setPollOpts('');
+            setAttach(false);
+            await load();
+          }}>
+            <input aria-label={t('communities.question')} placeholder={t('communities.question')} value={pollQ} onChange={(e) => setPollQ(e.target.value)} />
+            <textarea aria-label={t('chat.pollOptions')} placeholder={t('chat.pollOptions')} value={pollOpts} onChange={(e) => setPollOpts(e.target.value)} />
+            <label><input type="checkbox" checked={pollMulti} onChange={(e) => setPollMulti(e.target.checked)} /> {t('chat.pollMulti')}</label>
+            <label><input type="checkbox" checked={pollAnon} onChange={(e) => setPollAnon(e.target.checked)} /> {t('chat.pollAnon')}</label>
+            <button className="btn" type="submit">{t('chat.pollCreate')}</button>
+          </form>
         ) : null}
         {stickersOpen ? (
           <StickerStudio
@@ -397,6 +605,15 @@ export function ChatRoom({ id }: { id: string }) {
             }}
           />
         ) : null}
+        <div className="composer-tools">
+          <select aria-label={t('chat.ttl')} value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
+            <option value={0}>{t('chat.ttlOff')}</option>
+            <option value={30}>{t('chat.ttl30')}</option>
+            <option value={300}>{t('chat.ttl5m')}</option>
+            <option value={3600}>{t('chat.ttl1h')}</option>
+          </select>
+          <button type="button" className={`silent-toggle${silent ? ' on' : ''}`} aria-pressed={silent} onClick={() => setSilent((v) => !v)}>{t('chat.silent')}</button>
+        </div>
         <form className="composer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void send(); }}>
           <input ref={fileRef} hidden type="file" accept="image/*" multiple onChange={async (e) => {
             const files = [...(e.target.files || [])];
@@ -431,9 +648,10 @@ export function ChatRoom({ id }: { id: string }) {
         <div className="menu" onClick={() => setMenu(null)}>
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
             <button onClick={() => { setReply(menu); setMenu(null); }}>{t('chat.reply')}</button>
+            <button onClick={() => { setThreadId(menu.id); setPanel('threads'); setMenu(null); }}>{t('chat.thread')}</button>
             <button onClick={() => { navigator.clipboard.writeText(menu.body); setMenu(null); }}>{t('common.copy')}</button>
             <button onClick={() => act(menu, 'pin')}>{t('chat.pin')}</button>
-            <button onClick={() => act(menu, 'recall')}>{t('chat.unsend')}</button>
+            {menu.senderId === me ? <button onClick={() => act(menu, 'recall')}>{t('chat.unsend')}</button> : null}
             <button onClick={() => act(menu, 'hide')}>{t('chat.deleteForMe')}</button>
             <button onClick={() => { const roomId = prompt(t('chat.forward')) || ''; if (roomId) void act(menu, 'forward', { roomId }); }}>{t('chat.forward')}</button>
             <button onClick={() => { const body = prompt(t('common.edit'), menu.body); if (body) void act(menu, 'edit', { body }); }}>{t('common.edit')}</button>
@@ -441,7 +659,67 @@ export function ChatRoom({ id }: { id: string }) {
           </div>
         </div>
       ) : null}
-      {viewer ? <div className="menu" onClick={() => setViewer(null)}><img alt="" src={viewer} style={{ maxWidth: '92vw', maxHeight: '80vh', margin: 'auto' }} /></div> : null}
+      {viewer ? (
+        <div className="lightbox" onClick={() => setViewer(null)}>
+          <img alt="" src={viewer} onClick={(e) => e.stopPropagation()} />
+          <a className="btn" href={viewer} download onClick={(e) => e.stopPropagation()}>{t('chat.download')}</a>
+        </div>
+      ) : null}
+      {panel ? (
+        <>
+          <button type="button" className="inspector-scrim" aria-label={t('common.close')} onClick={() => setPanel(null)} />
+          <aside className="inspector" aria-label={t('inspector.open')}>
+            <div className="inspector-tabs">
+              {(['threads', 'box', 'members', 'security'] as const).map((key) => (
+                <button key={key} type="button" className={panel === key ? 'chip on' : 'chip'} onClick={() => setPanel(key)}>{t(`inspector.${key}`)}</button>
+              ))}
+              <button type="button" className="chip" onClick={() => setPanel(null)}>{t('common.close')}</button>
+            </div>
+            <Inspector
+              tab={panel}
+              roomId={id}
+              communityId={communityId}
+              me={me}
+              title={title}
+              members={members}
+              myJwk={myJwk}
+              ec1={ec1On}
+              slow={slow}
+              readReceipts={readMode}
+              onRead={(value) => { setReadMode(value); void api(`/api/v1/rooms/${id}/prefs`, { method: 'POST', body: JSON.stringify({ readReceipts: value }) }); }}
+              onSlow={(seconds) => { void api(`/api/v1/rooms/${id}/slow`, { method: 'POST', body: JSON.stringify({ seconds }) }).then(() => setSlow(seconds)).catch(() => undefined); }}
+              onEnable={() => void enableEc1()}
+              selected={selected}
+              threadMsgs={threadId ? threadMsgs : shown.filter((m) => m.replyTo)}
+              onThreadSend={(value) => { if (threadId) void send({ body: value, replyTo: threadId, inThread: true }); }}
+              onOpenImage={setViewer}
+            />
+          </aside>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function PollCard({ poll, onVoted }: { roomId: string; poll?: Poll; onVoted: () => Promise<void> }) {
+  const { t } = useLocale();
+  if (!poll) return null;
+  const total = poll.counts.reduce((sum, c) => sum + c.count, 0);
+  return (
+    <div className="poll-card">
+      <strong>{poll.question}</strong>
+      {poll.anonymous ? <span className="faint">{t('chat.pollAnon')}</span> : null}
+      {poll.options.map((opt, i) => {
+        const count = poll.counts.find((c) => c.option === i)?.count || 0;
+        const pct = total ? Math.round((count / total) * 100) : 0;
+        return (
+          <button key={opt} type="button" className={`poll-opt${poll.mine.includes(i) ? ' on' : ''}`} onClick={() => api(`/api/v1/polls/${poll.id}/votes`, { method: 'POST', body: JSON.stringify({ optionIndex: i }) }).then(() => onVoted())}>
+            <span className="bar" style={{ width: `${pct}%` }} />
+            <span>{opt}</span>
+            <span> {pct}%</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

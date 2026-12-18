@@ -69,10 +69,12 @@ export function Landing({
   t,
   locale,
   change,
+  authError = null,
 }: {
   t: (key: string) => string;
   locale: Locale;
   change: (next: Locale) => void;
+  authError?: string | null;
 }) {
   const qr = useMemo(qrCells, []);
   const chats = [1, 2, 3, 4, 5, 6].map((n) => {
@@ -121,6 +123,11 @@ export function Landing({
         <p className="land-tag land-rise d2">
           {t('land.tagBefore')} <span className="serif">{t('land.tagAccent')}</span>
         </p>
+        {authError ? (
+          <p role="alert" className="land-rise d2" style={{ margin: '18px 0 0', color: 'var(--ink)', fontWeight: 500 }}>
+            {t(authError)}
+          </p>
+        ) : null}
 
         <div className="land-stage land-rise d3">
           <div className="device" aria-hidden>

@@ -9,6 +9,7 @@ import {
   issueSession,
   pkceChallenge,
   randomToken,
+  requireGoogleNonce,
   rotateRefresh,
   sessionCookie,
   sessionIdentity,
@@ -28,10 +29,13 @@ import {
   createCommunity,
   createEvent,
   createGroup,
+  createNote,
   createPoll,
+  createRoomPoll,
   createUpload,
   decideFriend,
   deleteMe,
+  deleteNote,
   deletePush,
   disasterCard,
   discover,
@@ -39,6 +43,7 @@ import {
   getCommunity,
   getMe,
   getRoom,
+  getRoomEc1,
   housekeeping,
   identityStatus,
   joinCommunity,
@@ -49,9 +54,12 @@ import {
   listEvents,
   listFriends,
   listCommunityReports,
+  listAlbum,
   listMembers,
   listMessages,
+  listNotes,
   listPolls,
+  listRoomPolls,
   listSessions,
   lookupHandle,
   makeStore,
@@ -64,6 +72,8 @@ import {
   openDm,
   patchGroup,
   patchMe,
+  patchNote,
+  publishEc1Key,
   pollEvents,
   postMessage,
   readMediaBytes,
@@ -77,13 +87,16 @@ import {
   revokeSession,
   rotateQr,
   rsvp,
+  saveEc1Wraps,
   savePush,
   searchMessages,
   setBlock,
+  setCommunityNick,
   setFriendFlag,
   setNickname,
   setPrefs,
   setReaction,
+  setRoomSlow,
   setTyping,
   storeUpload,
   touchSeen,
@@ -224,10 +237,10 @@ export function createApp(deps: AppDeps) {
         if (parts[0] === 'health') return json({ ok: true, service: 'commons' });
 
         if (parts[0] === 'auth' && parts[1] === 'google' && req.method === 'GET' && !internal) {
-          return startGoogle(req, deps.env);
+          return await startGoogle(req, deps.env);
         }
         if (parts[0] === 'auth' && parts[1] === 'callback' && parts[2] === 'google' && req.method === 'GET' && !internal) {
-          return finishGoogle(req, deps, fetchImpl, now);
+          return await finishGoogle(req, deps, fetchImpl, now);
         }
         if (parts[0] === 'auth' && parts[1] === 'google' && req.method === 'POST' && !internal) {
           await rateLimit(deps.db, 'commons', `auth:${clientIp(req)}`, 30, 3600000, now);
@@ -339,6 +352,15 @@ export function createApp(deps: AppDeps) {
         }
         return json(data);
       } catch (err) {
+        const path = url.pathname;
+        const browserGoogle =
+          !path.startsWith('/api/internal/') &&
+          (req.method === 'GET' || req.method === 'HEAD') &&
+          (path.endsWith('/auth/google') || path.endsWith('/auth/callback/google'));
+        if (browserGoogle) {
+          const code = err instanceof HttpError ? err.code : 'google';
+          return authFailureRedirect(req, code);
+        }
         if (err instanceof HttpError) return fail(localeGuess, err.status, err.code);
         console.error(err);
         return fail(localeGuess, 500, 'generic');
@@ -416,11 +438,20 @@ async function finishGoogle(req: Request, deps: AppDeps, fetchImpl: typeof fetch
   return new Response(null, { status: 302, headers });
 }
 
+function authFailureRedirect(req: Request, code: string): Response {
+  const back = new URL('/', new URL(req.url).origin);
+  back.searchParams.set('error', code === 'forbidden' ? 'forbidden' : 'google');
+  const headers = new Headers({ location: back.toString(), 'cache-control': 'no-store' });
+  headers.append('set-cookie', `commons_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure(req) ? '; Secure' : ''}`);
+  return new Response(null, { status: 302, headers });
+}
+
 async function androidGoogle(deps: AppDeps, fetchImpl: typeof fetch, body: Record<string, unknown>, now: number, req: Request) {
   void fetchImpl;
   const idToken = typeof body.idToken === 'string' ? body.idToken : '';
-  if (!idToken || !deps.env.GOOGLE_CLIENT_ID) throw new HttpError(401, 'unauthorized');
+  if (!idToken || !deps.env.GOOGLE_CLIENT_ID) throw new HttpError(401, 'google');
   const payload = await verifyGoogleIdToken(idToken, deps.env.GOOGLE_CLIENT_ID);
+  requireGoogleNonce(payload, body.nonce);
   const google = googleIdentityFromPayload(payload);
   const ident = await upsertIdentity(deps.db, google, now);
   if (ident.suspended) throw new HttpError(403, 'forbidden');
@@ -481,7 +512,19 @@ async function dispatch(bag: Bag, method: string, parts: string[], url: URL, bod
   if (a === 'groups' && b && c === 'members' && method === 'POST' && !d) return addGroupMember(bag, b, String(body.identityId ?? ''));
   if (a === 'groups' && b && c === 'members' && d && method === 'DELETE') return removeGroupMember(bag, b, d);
   if (a === 'groups' && b && c === 'leave' && method === 'POST') return removeGroupMember(bag, b, bag.actor.identityId);
+  if (a === 'ec1' && b === 'keys' && method === 'PUT') return publishEc1Key(bag, body);
+  if (a === 'rooms' && b && c === 'ec1' && method === 'GET') return getRoomEc1(bag, b, url.searchParams.get('device') || '');
+  if (a === 'rooms' && b && c === 'ec1' && method === 'POST') return saveEc1Wraps(bag, b, body);
+  if (a === 'rooms' && b && c === 'notes' && method === 'GET') return listNotes(bag, b);
+  if (a === 'rooms' && b && c === 'notes' && method === 'POST' && !d) return createNote(bag, b, body);
+  if (a === 'rooms' && b && c === 'notes' && d && method === 'PATCH') return patchNote(bag, b, d, body);
+  if (a === 'rooms' && b && c === 'notes' && d && method === 'DELETE') return deleteNote(bag, b, d);
+  if (a === 'rooms' && b && c === 'polls' && method === 'GET') return listRoomPolls(bag, b);
+  if (a === 'rooms' && b && c === 'polls' && method === 'POST') return createRoomPoll(bag, b, body);
+  if (a === 'rooms' && b && c === 'album' && method === 'GET') return listAlbum(bag, b);
+  if (a === 'rooms' && b && c === 'slow' && method === 'POST') return setRoomSlow(bag, b, Number(body.seconds ?? 0));
   if (a === 'rooms' && b && method === 'GET' && !c) return getRoom(bag, b);
+  if (a === 'communities' && b && c === 'nickname' && method === 'PUT') return setCommunityNick(bag, b, String(body.nickname ?? ''));
   if (a === 'rooms' && b && c === 'messages' && method === 'GET') {
     return listMessages(bag, b, {
       before: url.searchParams.get('before') ? Number(url.searchParams.get('before')) : undefined,

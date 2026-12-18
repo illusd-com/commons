@@ -10,7 +10,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+
+class ApiException(val status: Int, val code: String, message: String) : Exception(message)
 
 class Api(context: Context) {
     private val appContext = context.applicationContext
@@ -53,6 +56,12 @@ class Api(context: Context) {
         accessExpiresAt = System.currentTimeMillis() + seconds * 1000
     }
 
+    fun clearSession() {
+        token = null
+        refreshToken = null
+        accessExpiresAt = 0L
+    }
+
     fun upload(url: String, bytes: ByteArray, mime: String) {
         val req = Request.Builder().url(if (url.startsWith("http")) url else base + url)
             .header("Authorization", "Bearer ${token.orEmpty()}")
@@ -65,7 +74,7 @@ class Api(context: Context) {
         if (retry && path != "/api/v1/auth/refresh" && token != null && accessExpiresAt > 0 && System.currentTimeMillis() > accessExpiresAt - 30_000) {
             refresh()
         }
-        val builder = Request.Builder().url(base + path)
+        val builder = Request.Builder().url(base + path).header("Accept-Language", language())
         token?.let { builder.header("Authorization", "Bearer $it") }
         val reqBody = body?.toString()?.toRequestBody(json)
         builder.method(method, if (method == "GET") null else reqBody ?: "{}".toRequestBody(json))
@@ -76,9 +85,17 @@ class Api(context: Context) {
                 return call(method, path, body, retry = false)
             }
             val obj = if (text.startsWith("{")) JSONObject(text) else JSONObject()
-            if (!res.isSuccessful) error(obj.optString("error", "http ${res.code}"))
+            if (!res.isSuccessful) {
+                throw ApiException(res.code, obj.optString("code"), obj.optString("error").ifBlank { "http ${res.code}" })
+            }
             return obj
         }
+    }
+
+    private fun language(): String {
+        val chosen = locale.trim()
+        if (chosen.isNotEmpty()) return chosen
+        return Locale.getDefault().toLanguageTag()
     }
 
     private fun refresh() {

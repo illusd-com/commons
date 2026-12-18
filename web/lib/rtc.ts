@@ -15,7 +15,7 @@ export const SCREEN_VIDEO = {
   frameRate: { ideal: 60 },
 };
 
-export type PerfMode = 'full' | 'balanced' | 'lite';
+export type PerfMode = 'ultra' | 'balanced' | 'save';
 
 export type SignalRow = {
   id: string;
@@ -31,12 +31,12 @@ export function isRtcKind(value: string): value is RtcKind {
 }
 
 export function perfMode(value: string | null | undefined): PerfMode {
-  return value === 'lite' || value === 'balanced' ? value : 'full';
+  return value === 'ultra' || value === 'save' ? value : 'balanced';
 }
 
-/** How often to sample speaking level. Lite skips the analyser. */
+/** How often to sample speaking level. Power save skips the analyser. */
 export function speakEvery(mode: PerfMode): number {
-  if (mode === 'lite') return 0;
+  if (mode === 'save') return 0;
   if (mode === 'balanced') return 500;
   return 250;
 }
