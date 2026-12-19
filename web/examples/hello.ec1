@@ -1,0 +1,10 @@
+# Strict E-C1 program. Every clause is required. Crypto runs in the E-C1 gateway.
+identity alice
+identity bob
+open room-1 epoch 1 members alice bob
+encrypt room-1 epoch 1 as alice text "hello commons"
+decrypt room-1 epoch 1 packet last
+seal-local room-1 aad "draft|room-1|alice" text "typing"
+open-local room-1 aad "draft|room-1|alice" packet last
+seal-file room-1 epoch 1 mime "application/octet-stream" hex "6869"
+open-file room-1 epoch 1 mime "application/octet-stream" file-key last packet last
