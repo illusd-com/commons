@@ -68,6 +68,7 @@
   <string name="chats_sticker">貼圖</string>
   <string name="chats_voice">語音訊息</string>
   <string name="chats_recalled">收回了一則訊息</string>
+  <string name="chats_encrypted">這則訊息已加密</string>
   <string name="chat_placeholder">訊息</string>
   <string name="chat_reply">回覆</string>
   <string name="chat_react">反應</string>

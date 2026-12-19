@@ -221,7 +221,46 @@ object Ec1 {
         if (!innerNonce.contentEquals(expectInner)) throw Ec1Exception("auth")
         val frame = aead(recipe, false, material.innerKey, material.innerIv, decoded.ciphertext, domain(decoded.header, recipe, "inner"), false)
         val plain = unpad(frame)
-        return JSONObject(String(plain, Charsets.UTF_8)).optString("body")
+        return jsonBody(String(plain, Charsets.UTF_8))
+    }
+
+    private fun jsonBody(raw: String): String {
+        val key = "\"body\""
+        val at = raw.indexOf(key)
+        if (at < 0) return ""
+        val colon = raw.indexOf(':', at + key.length)
+        val start = raw.indexOf('"', colon + 1)
+        if (colon < 0 || start < 0) return ""
+        val out = StringBuilder()
+        var i = start + 1
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (ch == '"') return out.toString()
+            if (ch == '\\' && i + 1 < raw.length) {
+                val next = raw[i + 1]
+                out.append(
+                    when (next) {
+                        'n' -> '\n'
+                        'r' -> '\r'
+                        't' -> '\t'
+                        '"' -> '"'
+                        '\\' -> '\\'
+                        '/' -> '/'
+                        'u' -> {
+                            val hex = raw.substring(i + 2, (i + 6).coerceAtMost(raw.length))
+                            i += 4
+                            hex.toIntOrNull(16)?.toChar() ?: next
+                        }
+                        else -> next
+                    },
+                )
+                i += 2
+            } else {
+                out.append(ch)
+                i += 1
+            }
+        }
+        return ""
     }
 
     private data class Material(val recipe: Int, val innerKey: ByteArray, val innerIv: ByteArray, val outerKey: ByteArray, val outerIv: ByteArray)
