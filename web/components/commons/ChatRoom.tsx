@@ -1,7 +1,28 @@
 'use client';
 
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { decryptMessage, encryptMessage, loadOrCreateIdentity, recallSecret, rememberSecret, unwrapSecret, wrapSecret, type Envelope } from '@/lib/ec1';
+import {
+  decryptMessage,
+  encryptMessage,
+  forgetSecrets,
+  isSealedDraft,
+  loadOrCreateIdentity,
+  openFile,
+  openLocal,
+  peerSignJwk,
+  publishBundle,
+  recallSecret,
+  rememberSecret,
+  sealFile,
+  sealLocal,
+  unwrapSecret,
+  wrapSecret,
+  wrapSecretV2,
+  type Envelope,
+  type FileSeal,
+  type Payload,
+  type PublicBundle,
+} from '@/lib/ec1';
 import { ApiError, api } from './api';
 import { CallStage, useCall } from './CallSession';
 import { Icon, IconButton, IconLink } from './Icon';
@@ -31,6 +52,7 @@ type Msg = {
   color?: string;
   recipe?: string;
   locked?: boolean;
+  files?: FileSeal[];
 };
 
 type Poll = {
@@ -50,7 +72,7 @@ type Ec1State = {
   wrapperId: string | null;
   wrapperDevice: string | null;
   myWrap: string | null;
-  keys: { identityId: string; deviceId: string; publicJwk: JsonWebKey }[];
+  keys: { identityId: string; deviceId: string; publicJwk: PublicBundle }[];
 };
 
 function clock(seconds: number) {
@@ -143,7 +165,8 @@ export function ChatRoom({ id }: { id: string }) {
   const [epoch, setEpoch] = useState(0);
   const [slow, setSlow] = useState(0);
   const [readMode, setReadMode] = useState<boolean | null>(null);
-  const [myJwk, setMyJwk] = useState<JsonWebKey | null>(null);
+  const [myJwk, setMyJwk] = useState<PublicBundle | null>(null);
+  const [roomSecret, setRoomSecret] = useState<Uint8Array | null>(null);
   const [selected, setSelected] = useState<Msg | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [threadMsgs, setThreadMsgs] = useState<Msg[]>([]);
@@ -158,7 +181,9 @@ export function ChatRoom({ id }: { id: string }) {
   const [cardOpen, setCardOpen] = useState(false);
   const deviceRef = useRef('');
   const privRef = useRef<CryptoKey | null>(null);
+  const signRef = useRef<CryptoKey | null>(null);
   const secretRef = useRef<Uint8Array | null>(null);
+  const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rawRef = useRef<Msg[]>([]);
   const seenRef = useRef(new Map<string, Msg>());
   const box = useRef<HTMLDivElement>(null);
@@ -186,9 +211,33 @@ export function ChatRoom({ id }: { id: string }) {
       }
       try {
         const env = JSON.parse(m.body) as Envelope;
-        const opened = await decryptMessage(secret, { roomId: id, senderId: m.senderId || '', epoch: Number(m.meta?.epoch || 0), seq: m.seq }, env);
-        const payload = opened.payload as { body?: string };
-        const next = { ...m, body: payload.body || '', hex: opened.hex, color: opened.color, recipe: opened.recipe };
+        const deviceId = env.v === 2 ? env.deviceId : '';
+        const opened = await decryptMessage(secret, { roomId: id, senderId: m.senderId || '', epoch: Number(m.meta?.epoch || 0), seq: m.seq, deviceId }, env);
+        const payload = opened.payload as Payload;
+        const files = payload.files || [];
+        const attachments = await Promise.all(m.attachments.map(async (att) => {
+          const file = files.find((f) => f.mediaId === att.mediaId);
+          if (!file || !att.url) return att;
+          try {
+            const packed = new Uint8Array(await (await fetch(att.url)).arrayBuffer());
+            const plain = await openFile(packed, file.key, file.mime, `${id}|${Number(m.meta?.epoch || 0)}`);
+            const blob = new Blob([plain.buffer.slice(plain.byteOffset, plain.byteOffset + plain.byteLength) as ArrayBuffer], { type: file.mime });
+            return { ...att, url: URL.createObjectURL(blob) };
+          } catch {
+            return { ...att, url: '' };
+          }
+        }));
+        const next = {
+          ...m,
+          body: payload.body || '',
+          hex: opened.hex,
+          color: opened.color,
+          recipe: opened.recipe,
+          files,
+          attachments,
+          kind: payload.t === 'image' ? 'image' : payload.t === 'voice' ? 'voice' : payload.t === 'sticker' ? 'sticker' : m.kind,
+          meta: { ...m.meta, stickerId: payload.stickerId || m.meta?.stickerId, durationMs: payload.durationMs || m.meta?.durationMs },
+        };
         seenRef.current.set(cacheKey, next);
         out.push(next);
       } catch {
@@ -216,25 +265,39 @@ export function ChatRoom({ id }: { id: string }) {
     deviceRef.current = ident.deviceId;
     privRef.current = ident.privateKey;
     setMyJwk(ident.publicJwk);
-    await api('/api/v1/ec1/keys', { method: 'PUT', body: JSON.stringify({ deviceId: ident.deviceId, publicJwk: ident.publicJwk }) });
+    signRef.current = ident.signKey;
+    await api('/api/v1/ec1/keys', { method: 'PUT', body: JSON.stringify({ deviceId: ident.deviceId, publicJwk: publishBundle(ident) }) });
     const state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1?device=${encodeURIComponent(ident.deviceId)}`);
     setEc1On(state.enabled);
     setEpoch(state.epoch || 0);
     const cached = recallSecret(userId, id, state.epoch || 0);
-    if (cached) secretRef.current = cached;
-    else if (state.enabled && state.myWrap && state.wrapperId && state.wrapperDevice) {
+    if (cached) {
+      secretRef.current = cached;
+      setRoomSecret(cached);
+    } else if (state.enabled && state.myWrap && state.wrapperId && state.wrapperDevice) {
       const wrapper = state.keys.find((k) => k.identityId === state.wrapperId && k.deviceId === state.wrapperDevice);
       if (wrapper) {
-        const secret = await unwrapSecret(ident.privateKey, wrapper.publicJwk, state.myWrap, `${id}|${state.epoch}|${userId}|${ident.deviceId}`);
+        const secret = await unwrapSecret(ident.privateKey, wrapper.publicJwk, state.myWrap, `${id}|${state.epoch}|${userId}|${ident.deviceId}`, peerSignJwk(wrapper.publicJwk));
         secretRef.current = secret;
+        setRoomSecret(secret);
         rememberSecret(userId, id, state.epoch, secret);
       }
     }
     if (rawRef.current.length) setMsgs(await reveal(rawRef.current));
+    try {
+      const room = await api<{ room: { draft?: string; ec1?: boolean } }>(`/api/v1/rooms/${id}`);
+      const draft = room.room.draft || '';
+      if (!draft) return;
+      if (isSealedDraft(draft) && secretRef.current) setText(await openLocal(secretRef.current, `draft|${id}|${userId}`, draft));
+      else if (!room.room.ec1) setText(draft);
+    } catch {
+      /* keep the composer as the user left it */
+    }
   }
 
   async function enableEc1() {
     const priv = privRef.current;
+    const sign = signRef.current;
     if (!me || !priv || !myJwk) return;
     let state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1?device=${encodeURIComponent(deviceRef.current)}`);
     let secret = secretRef.current;
@@ -254,14 +317,41 @@ export function ChatRoom({ id }: { id: string }) {
       wraps.push({
         identityId: key.identityId,
         deviceId: key.deviceId,
-        wrap: await wrapSecret(priv, key.publicJwk, secret, `${id}|${nextEpoch}|${key.identityId}|${key.deviceId}`),
+        wrap: sign && key.publicJwk.sx
+          ? await wrapSecretV2(priv, sign, key.publicJwk, secret, `${id}|${nextEpoch}|${key.identityId}|${key.deviceId}`)
+          : await wrapSecret(priv, key.publicJwk, secret, `${id}|${nextEpoch}|${key.identityId}|${key.deviceId}`),
       });
     }
     state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1`, { method: 'POST', body: JSON.stringify({ deviceId: deviceRef.current, wraps }) });
     secretRef.current = secret;
+    setRoomSecret(secret);
     rememberSecret(me, id, state.epoch || nextEpoch, secret);
     setEc1On(true);
     setEpoch(state.epoch || nextEpoch);
+  }
+
+  async function persistDraft(value: string) {
+    if (ec1On) {
+      const secret = secretRef.current;
+      if (!secret) return;
+      const draft = value ? await sealLocal(secret, `draft|${id}|${me}`, value) : '';
+      await api(`/api/v1/rooms/${id}/prefs`, { method: 'POST', body: JSON.stringify({ draft }) });
+      return;
+    }
+    await api(`/api/v1/rooms/${id}/prefs`, { method: 'POST', body: JSON.stringify({ draft: value }) });
+  }
+
+  async function sealAndUpload(blob: Blob, mime: string, epochNow: number): Promise<FileSeal> {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const sealed = await sealFile(bytes, mime, `${id}|${epochNow}`);
+    const created = await api<{ mediaId: string; uploadUrl: string }>('/api/v1/media/uploads', {
+      method: 'POST',
+      body: JSON.stringify({ kind: 'ec1', mime: 'application/octet-stream', size: sealed.packed.length }),
+    });
+    const put = await fetch(created.uploadUrl, { method: 'PUT', body: new Blob([sealed.packed.buffer.slice(sealed.packed.byteOffset, sealed.packed.byteOffset + sealed.packed.byteLength) as ArrayBuffer]), headers: { 'content-type': 'application/octet-stream' } });
+    if (!put.ok) throw new Error('upload');
+    await api(`/api/v1/media/${created.mediaId}/complete`, { method: 'POST', body: '{}' });
+    return { mediaId: created.mediaId, key: sealed.key, nonce: sealed.nonce, mime };
   }
 
   useEffect(() => {
@@ -271,7 +361,7 @@ export function ChatRoom({ id }: { id: string }) {
       setMe(m.identity.id);
       void refreshSecret(m.identity.id);
     });
-    void api<{ room: { name: string | null; communityId?: string | null; slowModeSec?: number; readReceipts?: boolean | null; official?: OfficialCard | null } }>(`/api/v1/rooms/${id}`).then((d) => {
+    void api<{ room: { name: string | null; communityId?: string | null; slowModeSec?: number; readReceipts?: boolean | null; official?: OfficialCard | null; draft?: string; ec1?: boolean } }>(`/api/v1/rooms/${id}`).then(async (d) => {
       setTitle(d.room.name || '');
       setCommunityId(d.room.communityId || null);
       setSlow(d.room.slowModeSec || 0);
@@ -284,7 +374,12 @@ export function ChatRoom({ id }: { id: string }) {
     ev.addEventListener('message.new', () => void load());
     ev.addEventListener('message.changed', () => void load());
     const poll = window.setInterval(() => void load(), 12000);
-    return () => { ev.close(); window.clearInterval(poll); };
+    return () => {
+      ev.close();
+      window.clearInterval(poll);
+      if (draftTimer.current) clearTimeout(draftTimer.current);
+      forgetSecrets();
+    };
   }, [id]);
 
   useEffect(() => { if (title) setAmbient(title); }, [title]);
@@ -332,7 +427,14 @@ export function ChatRoom({ id }: { id: string }) {
       const known = new Set(current.map((m) => m.id));
       const fresh = data.messages.filter((m) => !known.has(m.id));
       if (fresh.length === 0) exhausted.current = true;
-      else setMsgs((m) => [...fresh, ...m]);
+      else setMsgs((m) => [...fresh, ...m].map((row) => row));
+      if (fresh.length) {
+        const opened = await reveal(fresh);
+        setMsgs((m) => {
+          const known = new Set(opened.map((row) => row.id));
+          return [...opened, ...m.filter((row) => !known.has(row.id))];
+        });
+      }
       requestAnimationFrame(() => {
         if (el) el.scrollTop += el.scrollHeight - prev;
       });
@@ -379,17 +481,26 @@ export function ChatRoom({ id }: { id: string }) {
     setMsgs((m) => [...m, optimistic]);
     try {
       const base = { replyTo, clientMsgId: optimistic.id, ttlSec: ttl, silent, ...rest };
-      if (ec1On && kind === 'text' && body.trim()) {
+      if (ec1On) {
         if (!secretRef.current) await refreshSecret(me);
         const secret = secretRef.current;
         if (!secret) throw new Error('ec1');
+        const files = Array.isArray(rest.ec1Files) ? rest.ec1Files as FileSeal[] : [];
+        const payload: Payload = {
+          t: kind === 'text' || !kind ? 'text' : kind,
+          body,
+          stickerId: typeof rest.stickerId === 'string' ? rest.stickerId : undefined,
+          files,
+          durationMs: typeof rest.durationMs === 'number' ? rest.durationMs : undefined,
+        };
+        const mediaIds = files.map((f) => f.mediaId);
         for (let attempt = 0; attempt < 3; attempt++) {
           const seq = nextSeq();
-          const sealed = await encryptMessage(secret, { roomId: id, senderId: me, epoch, seq }, { body });
+          const sealed = await encryptMessage(secret, { roomId: id, senderId: me, epoch, seq, deviceId: deviceRef.current }, payload);
           try {
             await api(`/api/v1/rooms/${id}/messages`, {
               method: 'POST',
-              body: JSON.stringify({ ...base, kind: 'ec1', body: JSON.stringify(sealed.envelope), seq, epoch }),
+              body: JSON.stringify({ ...base, kind: 'ec1', body: JSON.stringify(sealed.envelope), seq, epoch, mediaIds }),
             });
             break;
           } catch (err) {
@@ -400,6 +511,7 @@ export function ChatRoom({ id }: { id: string }) {
             throw err;
           }
         }
+        if (typeof bodyOverride !== 'string') void persistDraft('');
       } else {
         await api(`/api/v1/rooms/${id}/messages`, { method: 'POST', body: JSON.stringify({ ...base, kind, body }) });
       }
@@ -429,6 +541,11 @@ export function ChatRoom({ id }: { id: string }) {
       stream.getTracks().forEach((track) => track.stop());
       const durationMs = Math.min(60000, Math.max(1, Math.round(performance.now() - started)));
       const blob = new Blob(chunks, { type: recoder.mimeType || 'audio/webm' });
+      if (ec1On) {
+        const file = await sealAndUpload(blob, blob.type || 'audio/webm', epoch);
+        await send({ kind: 'voice', mediaIds: [file.mediaId], body: '', ec1Files: [file], durationMs });
+        return;
+      }
       const created = await api<{ mediaId: string; uploadUrl: string }>('/api/v1/media/uploads', { method: 'POST', body: JSON.stringify({ kind: 'voice', mime: blob.type, size: blob.size }) });
       await fetch(created.uploadUrl, { method: 'PUT', body: blob, headers: { 'content-type': blob.type } });
       await api(`/api/v1/media/${created.mediaId}/complete`, { method: 'POST', body: JSON.stringify({ durationMs, waveform: [0.2, 0.5, 0.8, 0.4] }) });
@@ -583,7 +700,7 @@ export function ChatRoom({ id }: { id: string }) {
           <div className="attach-sheet glass">
             <IconButton label={t('chats.photo')} onClick={() => fileRef.current?.click()}><Icon name="photo" /></IconButton>
             <IconButton label={t('chats.sticker')} onClick={() => setStickersOpen(true)}><Icon name="sticker" /></IconButton>
-            <IconButton label={t('communities.polls')} onClick={() => setPollOpen((v) => !v)}><Icon name="poll" /></IconButton>
+            {ec1On ? null : <IconButton label={t('communities.polls')} onClick={() => setPollOpen((v) => !v)}><Icon name="poll" /></IconButton>}
             {communityId ? (
               <>
                 <IconButton label={t('communities.events')} onClick={async () => {
@@ -620,9 +737,14 @@ export function ChatRoom({ id }: { id: string }) {
             packs={stickers}
             onPick={(stickerId) => { setStickersOpen(false); setAttach(false); void send({ kind: 'sticker', stickerId, body: '' }); }}
             onSend={async (stickerId, file) => {
-              const mediaId = await uploadImage(file);
               setStickersOpen(false);
               setAttach(false);
+              if (ec1On) {
+                const sealed = await sealAndUpload(file, file.type || 'image/png', epoch);
+                await send({ kind: 'sticker', stickerId, mediaIds: [sealed.mediaId], body: '', ec1Files: [sealed] });
+                return;
+              }
+              const mediaId = await uploadImage(file);
               await send({ kind: 'sticker', stickerId, mediaIds: [mediaId], body: '' });
             }}
           />
@@ -639,9 +761,15 @@ export function ChatRoom({ id }: { id: string }) {
         <form className="composer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void send(); }}>
           <input ref={fileRef} hidden type="file" accept="image/*" multiple onChange={async (e) => {
             const files = [...(e.target.files || [])];
-            const ids = [];
-            for (const file of files) ids.push(await uploadImage(file));
-            if (ids.length) await send({ kind: 'image', mediaIds: ids, body: '' });
+            if (ec1On) {
+              const sealed = [];
+              for (const file of files) sealed.push(await sealAndUpload(file, file.type || 'image/jpeg', epoch));
+              if (sealed.length) await send({ kind: 'image', mediaIds: sealed.map((f) => f.mediaId), body: '', ec1Files: sealed });
+            } else {
+              const ids = [];
+              for (const file of files) ids.push(await uploadImage(file));
+              if (ids.length) await send({ kind: 'image', mediaIds: ids, body: '' });
+            }
             e.target.value = '';
           }} />
           <IconButton className={attach ? 'open' : ''} label={attach ? t('common.close') : t('chat.attach')} onClick={() => { setAttach((v) => !v); setStickersOpen(false); }}>
@@ -650,7 +778,13 @@ export function ChatRoom({ id }: { id: string }) {
           <IconButton label={t('chats.sticker')} onClick={() => { setStickersOpen((v) => !v); setAttach(false); }}>
             <Icon name="sticker" />
           </IconButton>
-          <textarea aria-label={t('chat.placeholder')} placeholder={t('chat.placeholder')} value={text} rows={1} onChange={(e) => { setText(e.target.value); void api(`/api/v1/rooms/${id}/typing`, { method: 'POST', body: '{}' }); void api(`/api/v1/rooms/${id}/prefs`, { method: 'POST', body: JSON.stringify({ draft: e.target.value }) }); }} />
+          <textarea aria-label={t('chat.placeholder')} placeholder={t('chat.placeholder')} value={text} rows={1} onChange={(e) => {
+            const value = e.target.value;
+            setText(value);
+            void api(`/api/v1/rooms/${id}/typing`, { method: 'POST', body: '{}' });
+            if (draftTimer.current) clearTimeout(draftTimer.current);
+            draftTimer.current = setTimeout(() => { void persistDraft(value); }, 120);
+          }} />
           <button
             className={`send-swap${ready ? ' ready' : ''}${recording ? ' recording' : ''}`}
             type={ready ? 'submit' : 'button'}
@@ -706,6 +840,7 @@ export function ChatRoom({ id }: { id: string }) {
               members={members}
               myJwk={myJwk}
               ec1={ec1On}
+              ec1Secret={roomSecret}
               slow={slow}
               readReceipts={readMode}
               onRead={(value) => { setReadMode(value); void api(`/api/v1/rooms/${id}/prefs`, { method: 'POST', body: JSON.stringify({ readReceipts: value }) }); }}

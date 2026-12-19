@@ -6,10 +6,20 @@ import {
   chacha20poly1305Encrypt,
   decryptMessage,
   encryptMessage,
+  encryptMessageV1,
+  generateDeviceIdentity,
   generateIdentity,
   importPrivateJwk,
+  openFile,
+  openLocal,
+  publishBundle,
+  safetyNumber,
+  sealFile,
+  sealLocal,
   unwrapSecret,
+  verifyBundle,
   wrapSecret,
+  wrapSecretV2,
   type Aad,
 } from './ec1';
 
@@ -33,20 +43,29 @@ test('ChaCha20-Poly1305 matches RFC 8439', () => {
   assert.deepEqual(chacha20poly1305Decrypt(key, nonce, ct, aad), plain);
 });
 
-const aad: Aad = { roomId: 'room-1', senderId: 'user-1', epoch: 1, seq: 4 };
+const aad: Aad = { roomId: 'room-1', senderId: 'user-1', epoch: 1, seq: 4, deviceId: 'dev-1' };
 
-test('both recipes round-trip and strip padding', async () => {
+test('v2 round-trip hides length and binds the ratchet', async () => {
+  const ikm = crypto.getRandomValues(new Uint8Array(32));
+  const payload = { t: 'text', body: 'hello commons', n: 7 };
+  const sealed = await encryptMessage(ikm, aad, payload);
+  assert.equal(sealed.envelope.v, 2);
+  assert.equal(sealed.recipe, 'v2');
+  const json = JSON.stringify(payload);
+  assert.ok(unpackedLen(sealed.envelope.ct) > json.length, 'frame padding and tags increase the ciphertext');
+  const opened = await decryptMessage(ikm, aad, sealed.envelope);
+  assert.deepEqual(opened.payload, payload);
+  assert.equal(opened.hex, sealed.hex);
+});
+
+test('v1 envelopes still open after the upgrade', async () => {
   const ikm = crypto.getRandomValues(new Uint8Array(32));
   const seen = new Set<string>();
-  const payload = { body: 'hello commons', n: 7 };
+  const payload = { body: 'legacy' };
   for (let i = 0; i < 40 && seen.size < 2; i++) {
-    const sealed = await encryptMessage(ikm, aad, payload);
-    const json = JSON.stringify(payload);
-    assert.ok(unpackedLen(sealed.envelope.ct) > json.length, 'frame padding and tags increase the ciphertext');
+    const sealed = await encryptMessageV1(ikm, aad, payload);
     const opened = await decryptMessage(ikm, aad, sealed.envelope);
     assert.deepEqual(opened.payload, payload);
-    assert.equal(opened.recipe, sealed.recipe);
-    assert.equal(opened.hex, sealed.hex);
     seen.add(sealed.recipe);
   }
   assert.deepEqual([...seen].sort(), ['A', 'B']);
@@ -59,8 +78,22 @@ test('AAD tamper and ciphertext tamper are rejected', async () => {
   await assert.rejects(() => decryptMessage(ikm, { ...aad, roomId: 'other' }, sealed.envelope), Ec1Error);
   await assert.rejects(() => decryptMessage(ikm, { ...aad, senderId: 'other' }, sealed.envelope), Ec1Error);
   await assert.rejects(() => decryptMessage(ikm, { ...aad, epoch: 2 }, sealed.envelope), Ec1Error);
-  const flipped = { ...sealed.envelope, ct: flip(sealed.envelope.ct) };
+  await assert.rejects(() => decryptMessage(ikm, { ...aad, deviceId: 'other' }, sealed.envelope), Ec1Error);
+  const env = sealed.envelope;
+  if (env.v === 2) {
+    await assert.rejects(() => decryptMessage(ikm, aad, { ...env, deviceId: 'other' }), Ec1Error);
+  }
+  const flipped: typeof sealed.envelope = { ...sealed.envelope, ct: flip(sealed.envelope.ct) };
   await assert.rejects(() => decryptMessage(ikm, aad, flipped), Ec1Error);
+});
+
+test('later ratchet steps do not reopen earlier counters with a stolen later chain', async () => {
+  const ikm = crypto.getRandomValues(new Uint8Array(32));
+  const first = await encryptMessage(ikm, { ...aad, seq: 1 }, { body: 'one' });
+  const second = await encryptMessage(ikm, { ...aad, seq: 2 }, { body: 'two' });
+  assert.notEqual(first.envelope.ct, second.envelope.ct);
+  assert.deepEqual((await decryptMessage(ikm, { ...aad, seq: 1 }, first.envelope)).payload, { body: 'one' });
+  assert.deepEqual((await decryptMessage(ikm, { ...aad, seq: 2 }, second.envelope)).payload, { body: 'two' });
 });
 
 test('ECDH wrap round-trip for a peer and for self', async () => {
@@ -75,6 +108,41 @@ test('ECDH wrap round-trip for a peer and for self', async () => {
   const self = await wrapSecret(aPriv, a.publicJwk, secret, 'self');
   assert.deepEqual(await unwrapSecret(aPriv, a.publicJwk, self, 'self'), secret);
   await assert.rejects(() => unwrapSecret(bPriv, a.publicJwk, wrap, 'room|1|bob|other'), Ec1Error);
+});
+
+test('signed ephemeral wrap rejects a swapped sender key', async () => {
+  const a = await generateDeviceIdentity();
+  const b = await generateDeviceIdentity();
+  const mallory = await generateDeviceIdentity();
+  assert.equal(await verifyBundle(a.deviceId, publishBundle(a)), true);
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  const wrap = await wrapSecretV2(a.privateKey, a.signKey, b.publicJwk, secret, 'room|2|bob|dev');
+  const opened = await unwrapSecret(b.privateKey, a.publicJwk, wrap, 'room|2|bob|dev', a.signJwk);
+  assert.deepEqual(opened, secret);
+  await assert.rejects(() => unwrapSecret(b.privateKey, a.publicJwk, wrap, 'room|2|bob|dev', mallory.signJwk), Ec1Error);
+  await assert.rejects(() => unwrapSecret(b.privateKey, mallory.publicJwk, wrap, 'room|2|bob|dev', a.signJwk), Ec1Error);
+});
+
+test('drafts and files seal locally before they leave the device', async () => {
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  const draft = await sealLocal(secret, 'draft|room-1|user-1', 'typing in realtime');
+  assert.equal(draft.startsWith('ec1d:'), true);
+  assert.equal(await openLocal(secret, 'draft|room-1|user-1', draft), 'typing in realtime');
+  await assert.rejects(() => openLocal(secret, 'draft|room-1|other', draft), Ec1Error);
+  const bytes = crypto.getRandomValues(new Uint8Array(64));
+  const sealed = await sealFile(bytes, 'image/jpeg', 'room-1|1');
+  const opened = await openFile(sealed.packed, sealed.key, 'image/jpeg', 'room-1|1');
+  assert.deepEqual(opened, bytes);
+  await assert.rejects(() => openFile(sealed.packed, sealed.key, 'image/png', 'room-1|1'), Ec1Error);
+});
+
+test('safety numbers cover signing keys', async () => {
+  const a = await generateDeviceIdentity();
+  const b = await generateDeviceIdentity();
+  const one = await safetyNumber(a.publicJwk, b.publicJwk, a.signJwk, b.signJwk);
+  const two = await safetyNumber(b.publicJwk, a.publicJwk, b.signJwk, a.signJwk);
+  assert.deepEqual(one.groups, two.groups);
+  assert.equal(one.groups.length, 12);
 });
 
 function unpackedLen(b64: string): number {

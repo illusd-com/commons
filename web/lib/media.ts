@@ -128,6 +128,11 @@ const IMAGE = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 const AUDIO = new Set(['audio/webm', 'audio/ogg', 'audio/mp4', 'video/webm', 'audio/mp4']);
 
 export function assertUpload(kind: string, mime: string, size: number): void {
+  if (kind === 'ec1') {
+    if (size > 12 * 1024 * 1024) throw new HttpError(400, 'tooLarge');
+    if (mime !== 'application/octet-stream') throw new HttpError(400, 'badType');
+    return;
+  }
   if (kind === 'voice') {
     if (size > 2 * 1024 * 1024) throw new HttpError(400, 'tooLarge');
     if (!AUDIO.has(mime) && mime !== 'video/mp4') throw new HttpError(400, 'badType');

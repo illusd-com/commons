@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { safetyNumber } from '@/lib/ec1';
+import { isSealedDraft, openLocal, peerSignJwk, safetyNumber, sealLocal, type PublicBundle } from '@/lib/ec1';
 import { api } from './api';
 import { useLocale } from './useCommons';
 
@@ -9,7 +9,7 @@ export type InspectorTab = 'threads' | 'box' | 'members' | 'security';
 
 type Note = { id: string; title: string; body: string; pinned: boolean };
 type Shot = { mediaId: string; url: string };
-type Peer = { identityId: string; deviceId: string; publicJwk: JsonWebKey; displayName: string };
+type Peer = { identityId: string; deviceId: string; publicJwk: PublicBundle; displayName: string };
 type ThreadMsg = { id: string; body: string; state: string; sender: { displayName: string; nickname?: string | null } | null };
 type Member = { identityId: string; displayName: string; role: string };
 
@@ -25,8 +25,9 @@ export function Inspector(props: {
   me: string;
   title: string;
   members: Member[];
-  myJwk: JsonWebKey | null;
+  myJwk: PublicBundle | null;
   ec1: boolean;
+  ec1Secret: Uint8Array | null;
   slow: number;
   readReceipts: boolean | null;
   onRead: (value: boolean | null) => void;
@@ -50,7 +51,7 @@ export function Inspector(props: {
 
   useEffect(() => {
     if (props.tab === 'box') {
-      void api<{ notes: Note[] }>(`/api/v1/rooms/${props.roomId}/notes`).then((d) => setNotes(d.notes)).catch(() => undefined);
+      void reloadNotes().catch(() => undefined);
       void api<{ images: Shot[] }>(`/api/v1/rooms/${props.roomId}/album`).then((d) => setShots(d.images)).catch(() => undefined);
     }
     if (props.tab === 'security') {
@@ -63,7 +64,7 @@ export function Inspector(props: {
     if (props.tab === 'members' && props.communityId) {
       void api<{ membership: { nickname: string | null } | null }>(`/api/v1/communities/${props.communityId}`).then((d) => setNick(d.membership?.nickname || '')).catch(() => undefined);
     }
-  }, [props.tab, props.roomId, props.communityId, props.me, props.ec1]);
+  }, [props.tab, props.roomId, props.communityId, props.me, props.ec1, props.ec1Secret]);
 
   useEffect(() => {
     const chosen = peers.find((p) => p.deviceId === peer);
@@ -71,11 +72,36 @@ export function Inspector(props: {
       setSafety(null);
       return;
     }
-    void safetyNumber(props.myJwk, chosen.publicJwk).then(setSafety);
+    void safetyNumber(props.myJwk, chosen.publicJwk, peerSignJwk(props.myJwk), peerSignJwk(chosen.publicJwk)).then(setSafety);
   }, [props.myJwk, peer, peers]);
 
   async function reloadNotes() {
-    setNotes((await api<{ notes: Note[] }>(`/api/v1/rooms/${props.roomId}/notes`)).notes);
+    const rows = (await api<{ notes: Note[] }>(`/api/v1/rooms/${props.roomId}/notes`)).notes;
+    if (!props.ec1 || !props.ec1Secret) {
+      setNotes(rows);
+      return;
+    }
+    const opened: Note[] = [];
+    for (const note of rows) {
+      try {
+        opened.push({
+          ...note,
+          title: isSealedDraft(note.title) ? await openLocal(props.ec1Secret, `note-title|${props.roomId}|${note.id}`, note.title) : note.title,
+          body: isSealedDraft(note.body) ? await openLocal(props.ec1Secret, `note-body|${props.roomId}|${note.id}`, note.body) : note.body,
+        });
+      } catch {
+        opened.push({ ...note, title: '', body: '' });
+      }
+    }
+    setNotes(opened);
+  }
+
+  async function sealNote(noteId: string, title: string, body: string) {
+    if (!props.ec1 || !props.ec1Secret) return { title, body };
+    return {
+      title: title ? await sealLocal(props.ec1Secret, `note-title|${props.roomId}|${noteId}`, title) : '',
+      body: body ? await sealLocal(props.ec1Secret, `note-body|${props.roomId}|${noteId}`, body) : '',
+    };
   }
 
   if (props.tab === 'threads') {
@@ -101,12 +127,12 @@ export function Inspector(props: {
             {editing?.id === note.id ? <textarea value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} /> : <div className="md" dangerouslySetInnerHTML={{ __html: markdown(note.body) }} />}
             <div className="row">
               <button type="button" className="btn" onClick={() => setEditing(editing?.id === note.id ? null : note)}>{t('common.edit')}</button>
-              <button type="button" className="btn" onClick={async () => { await api(`/api/v1/rooms/${props.roomId}/notes/${note.id}`, { method: 'PATCH', body: JSON.stringify(editing?.id === note.id ? { body: editing.body, title: editing.title } : { pinned: !note.pinned }) }); setEditing(null); await reloadNotes(); }}>{editing?.id === note.id ? t('common.save') : t('chat.pinNote')}</button>
+              <button type="button" className="btn" onClick={async () => { await api(`/api/v1/rooms/${props.roomId}/notes/${note.id}`, { method: 'PATCH', body: JSON.stringify(editing?.id === note.id ? await sealNote(note.id, editing.title, editing.body) : { pinned: !note.pinned }) }); setEditing(null); await reloadNotes(); }}>{editing?.id === note.id ? t('common.save') : t('chat.pinNote')}</button>
               <button type="button" className="btn" onClick={async () => { await api(`/api/v1/rooms/${props.roomId}/notes/${note.id}`, { method: 'DELETE' }); await reloadNotes(); }}>{t('common.delete')}</button>
             </div>
           </article>
         ))}
-        <form className="stack" onSubmit={async (e) => { e.preventDefault(); if (!draft.title.trim() && !draft.body.trim()) return; await api(`/api/v1/rooms/${props.roomId}/notes`, { method: 'POST', body: JSON.stringify(draft) }); setDraft({ title: '', body: '' }); await reloadNotes(); }}>
+        <form className="stack" onSubmit={async (e) => { e.preventDefault(); if (!draft.title.trim() && !draft.body.trim()) return; const created = await api<Note>(`/api/v1/rooms/${props.roomId}/notes`, { method: 'POST', body: JSON.stringify(props.ec1 ? { title: 'ec1', body: 'ec1' } : draft) }); if (props.ec1) await api(`/api/v1/rooms/${props.roomId}/notes/${created.id}`, { method: 'PATCH', body: JSON.stringify(await sealNote(created.id, draft.title, draft.body)) }); setDraft({ title: '', body: '' }); await reloadNotes(); }}>
           <input aria-label={t('chat.noteTitle')} placeholder={t('chat.noteTitle')} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
           <textarea aria-label={t('chat.noteBody')} placeholder={t('chat.noteBody')} value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
           <button className="btn" type="submit">{t('chat.notesNew')}</button>

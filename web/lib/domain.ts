@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { one, q, run } from './db';
 import { isListedAdmin, randomToken } from './auth';
 import { createMediaStore, assertUpload, makeThumb, normalizeImage, sniff, type MediaStore } from './media';
+import { verifyBundle, type PublicBundle } from './ec1';
 import { isRtcKind, payloadText, presencePeers, readPayload, RTC_STALE_MS, visibleSignals, type SignalRow } from './rtc';
 import { containsLink, isPublicHttpUrl, maskText, mentionsOf, messageLimits, precheckText, rateLimit, sanitizePreview } from './safety';
 import { normalizeLocale, t as tr } from './i18n';
@@ -1090,6 +1091,11 @@ export async function getRoom(bag: Bag, id: string) {
         bag.actor.identityId,
       ]).then((row) => (row?.read_receipts == null ? null : n(row.read_receipts) === 1)),
       official: await officialForRoom(bag.db, bag.actor.realm, room.dm_key ? s(room.dm_key) : null),
+      draft: await one<{ draft: string | null }>(bag.db, `SELECT draft FROM room_members WHERE realm = ? AND room_id = ? AND identity_id = ?`, [
+        bag.actor.realm,
+        id,
+        bag.actor.identityId,
+      ]).then((row) => (row?.draft ? s(row.draft) : '')),
     },
     pinned: pinned.map((p) => s(p.id)),
     messages: messages.messages,
@@ -1225,13 +1231,14 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
   if (kind === 'announce') {
     if (!room.community_id || !(await staff(bag, s(room.community_id)))) throw new HttpError(403, 'forbidden');
   }
+  if (n(room.ec1) === 1 && kind !== 'ec1' && kind !== 'announce') throw new HttpError(400, 'invalid');
   let text = typeof body.body === 'string' ? body.body : '';
   const ec1 = kind === 'ec1';
   let verdict: 'ok' | 'hold' | 'deny' = 'ok';
   if (ec1) {
     if (n(room.ec1) !== 1) throw new HttpError(400, 'invalid');
     if (Number(body.epoch) !== n(room.ec1_epoch)) throw new HttpError(400, 'invalid');
-    if (text.length < 2 || text.length > 12000) throw new HttpError(400, 'invalid');
+    if (text.length < 2 || text.length > 24000) throw new HttpError(400, 'invalid');
   } else {
     const max = s(room.type) === 'community' ? 500 : 4000;
     if (text.length > max) throw new HttpError(400, 'invalid');
@@ -1443,6 +1450,7 @@ export async function actOnMessage(bag: Bag, id: string, body: Row) {
       id,
     ]);
   } else if (action === 'forward') {
+    if (s(row.kind) === 'ec1') throw new HttpError(400, 'invalid');
     const dest = typeof body.roomId === 'string' ? body.roomId : '';
     return postMessage(bag, dest, { kind: s(row.kind), body: s(row.body), clientMsgId: `fwd-${id}-${crypto.randomUUID()}` });
   } else throw new HttpError(400, 'invalid');
@@ -1514,7 +1522,7 @@ export async function setTyping(bag: Bag, roomId: string) {
 }
 
 export async function setPrefs(bag: Bag, roomId: string, body: Row) {
-  await memberRoom(bag, roomId);
+  const room = await memberRoom(bag, roomId);
   await run(
     bag.db,
     `INSERT INTO room_members (realm, room_id, identity_id, joined_at) VALUES (?, ?, ?, ?)
@@ -1546,8 +1554,10 @@ export async function setPrefs(bag: Bag, roomId: string, body: Row) {
     ]);
   }
   if (typeof body.draft === 'string') {
+    const draft = body.draft.slice(0, 12000);
+    if (n(room.ec1) === 1 && draft && !draft.startsWith('ec1d:')) throw new HttpError(400, 'invalid');
     await run(bag.db, `UPDATE room_members SET draft = ? WHERE realm = ? AND room_id = ? AND identity_id = ?`, [
-      body.draft.slice(0, 4000),
+      draft,
       bag.actor.realm,
       roomId,
       bag.actor.identityId,
@@ -2123,10 +2133,10 @@ export async function stickers() {
 
 export async function createUpload(bag: Bag, body: Row) {
   await rateLimit(bag.db, bag.actor.realm, `upload:${bag.actor.identityId}`, 30, 3600000, bag.now);
-  const kind = typeof body.kind === 'string' ? body.kind : 'image';
+  const kind = body.kind === 'voice' ? 'voice' : body.kind === 'ec1' ? 'ec1' : 'image';
   const mime = typeof body.mime === 'string' ? body.mime : '';
   const size = n(body.size);
-  assertUpload(kind === 'voice' ? 'voice' : 'image', mime, size);
+  assertUpload(kind === 'voice' ? 'voice' : kind === 'ec1' ? 'ec1' : 'image', mime, size);
   const id = crypto.randomUUID();
   const key = `${bag.actor.realm}/${id}`;
   await run(
@@ -2154,9 +2164,15 @@ export async function verifyMediaSig(secret: string, id: string, exp: number, si
 export async function storeUpload(bag: Bag, id: string, bytes: Uint8Array) {
   const row = await one<Row>(bag.db, `SELECT * FROM media WHERE realm = ? AND id = ? AND owner_id = ?`, [bag.actor.realm, id, bag.actor.identityId]);
   if (!row) throw new HttpError(404, 'notFound');
+  const kind = s(row.kind);
+  if (kind === 'ec1') {
+    if (bytes.length > 12 * 1024 * 1024) throw new HttpError(400, 'tooLarge');
+    await bag.store.put(s(row.storage_key), bytes, 'application/octet-stream');
+    await run(bag.db, `UPDATE media SET mime = ?, size = ?, status = 'ready' WHERE realm = ? AND id = ?`, ['application/octet-stream', bytes.length, bag.actor.realm, id]);
+    return { mediaId: id, status: 'ready' };
+  }
   const sniffed = sniff(bytes);
   if (!sniffed) throw new HttpError(400, 'badType');
-  const kind = s(row.kind);
   if (kind === 'voice') {
     if (bytes.length > 2 * 1024 * 1024) throw new HttpError(400, 'tooLarge');
     await bag.store.put(s(row.storage_key), bytes, sniffed);
@@ -2301,7 +2317,7 @@ export async function pollEvents(bag: Bag, after: number) {
   };
 }
 
-function publicJwkOk(value: unknown): value is { kty: string; crv: string; x: string; y: string } {
+function publicJwkOk(value: unknown): value is PublicBundle {
   if (!value || typeof value !== 'object') return false;
   const o = value as Row;
   if (o.d) return false;
@@ -2327,11 +2343,18 @@ export async function publishEc1Key(bag: Bag, body: Row) {
   const deviceId = typeof body.deviceId === 'string' ? body.deviceId.slice(0, 80) : '';
   if (!deviceId || !publicJwkOk(body.publicJwk)) throw new HttpError(400, 'invalid');
   const jwk = body.publicJwk;
+  const bundle: PublicBundle = { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y };
+  if (typeof jwk.sx === 'string' && typeof jwk.sy === 'string' && typeof jwk.sig === 'string') {
+    bundle.sx = jwk.sx.slice(0, 200);
+    bundle.sy = jwk.sy.slice(0, 200);
+    bundle.sig = jwk.sig.slice(0, 200);
+    if (!(await verifyBundle(deviceId, bundle))) throw new HttpError(400, 'invalid');
+  }
   await run(
     bag.db,
     `INSERT INTO ec1_keys (realm, identity_id, device_id, public_jwk, created_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(realm, identity_id, device_id) DO UPDATE SET public_jwk = excluded.public_jwk`,
-    [bag.actor.realm, bag.actor.identityId, deviceId, JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }), bag.now],
+    [bag.actor.realm, bag.actor.identityId, deviceId, JSON.stringify(bundle), bag.now],
   );
   return { ok: true };
 }
@@ -2350,7 +2373,7 @@ async function ec1KeyList(bag: Bag, room: Row) {
   return rows.map((r) => ({
     identityId: s(r.identity_id),
     deviceId: s(r.device_id),
-    publicJwk: JSON.parse(s(r.public_jwk)) as { kty: string; crv: string; x: string; y: string },
+    publicJwk: JSON.parse(s(r.public_jwk)) as PublicBundle,
     displayName: r.display_name ? s(r.display_name) : '',
   }));
 }
@@ -2407,7 +2430,7 @@ export async function saveEc1Wraps(bag: Bag, roomId: string, body: Row) {
     const row = item as Row;
     const identityId = typeof row.identityId === 'string' ? row.identityId.slice(0, 80) : '';
     const dev = typeof row.deviceId === 'string' ? row.deviceId.slice(0, 80) : '';
-    const wrap = typeof row.wrap === 'string' ? row.wrap.slice(0, 8000) : '';
+    const wrap = typeof row.wrap === 'string' ? row.wrap.slice(0, 16000) : '';
     if (!identityId || !dev || !wrap || !members.has(identityId)) continue;
     await run(bag.db, `INSERT OR IGNORE INTO ec1_wraps (realm, room_id, epoch, identity_id, device_id, wrap) VALUES (?, ?, ?, ?, ?, ?)`, [
       bag.actor.realm,
@@ -2445,8 +2468,8 @@ export async function listNotes(bag: Bag, roomId: string) {
 
 export async function createNote(bag: Bag, roomId: string, body: Row) {
   await memberRoom(bag, roomId);
-  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 80) : '';
-  const textBody = typeof body.body === 'string' ? body.body.slice(0, 8000) : '';
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 8000) : '';
+  const textBody = typeof body.body === 'string' ? body.body.slice(0, 16000) : '';
   if (!title && !textBody) throw new HttpError(400, 'invalid');
   const id = crypto.randomUUID();
   await run(bag.db, `INSERT INTO room_notes (realm, id, room_id, author_id, title, body, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`, [
@@ -2476,8 +2499,8 @@ async function noteAccess(bag: Bag, roomId: string, noteId: string) {
 export async function patchNote(bag: Bag, roomId: string, noteId: string, body: Row) {
   const { note, canWrite } = await noteAccess(bag, roomId, noteId);
   if (!canWrite) throw new HttpError(403, 'forbidden');
-  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 80) : s(note.title);
-  const textBody = typeof body.body === 'string' ? body.body.slice(0, 8000) : s(note.body);
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 8000) : s(note.title);
+  const textBody = typeof body.body === 'string' ? body.body.slice(0, 16000) : s(note.body);
   const pinned = typeof body.pinned === 'boolean' ? (body.pinned ? 1 : 0) : n(note.pinned);
   await run(bag.db, `UPDATE room_notes SET title = ?, body = ?, pinned = ?, updated_at = ? WHERE realm = ? AND id = ?`, [
     title,
@@ -2531,6 +2554,7 @@ export async function listRoomPolls(bag: Bag, roomId: string) {
 
 export async function createRoomPoll(bag: Bag, roomId: string, body: Row) {
   const room = await memberRoom(bag, roomId);
+  if (n(room.ec1) === 1) throw new HttpError(400, 'invalid');
   const question = typeof body.question === 'string' ? body.question.trim().slice(0, 140) : '';
   const options = Array.isArray(body.options) ? body.options.map((o) => String(o).trim().slice(0, 80)).filter(Boolean).slice(0, 8) : [];
   if (!question || options.length < 2) throw new HttpError(400, 'invalid');
