@@ -70,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -639,23 +640,27 @@ private fun CommunitiesPane(communities: List<JSONObject>, onCreate: () -> Unit,
 @Composable
 private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: List<JSONObject>, people: List<JSONObject>, onOpen: (JSONObject) -> Unit) {
     val context = LocalContext.current
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item(key = "discover-title") {
-            Text(context.tr("tabs.discover"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
-        }
-        item(key = "discover-search") {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(commonsSurface()).padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(R.drawable.ic_search), contentDescription = context.tr("discover.search"), tint = LocalPalette.current.mute, modifier = Modifier.size(18.dp))
-                Box(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp)) {
-                    if (query.isEmpty()) Text(context.tr("discover.search"), color = LocalPalette.current.mute, fontFamily = commonsSans())
-                    BasicTextField(query, onQuery, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth())
-                }
-                if (query.isNotEmpty()) Glyph(R.drawable.ic_close, context.tr("common.close")) { onQuery("") }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Text(
+            context.tr("tabs.discover"),
+            fontSize = 32.sp,
+            fontFamily = commonsSans(),
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.6).sp,
+            modifier = Modifier.padding(top = 12.dp, bottom = 12.dp),
+        )
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(commonsSurface()).padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(painterResource(R.drawable.ic_search), contentDescription = context.tr("discover.search"), tint = LocalPalette.current.mute, modifier = Modifier.size(18.dp))
+            Box(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp)) {
+                if (query.isEmpty()) Text(context.tr("discover.search"), color = LocalPalette.current.mute, fontFamily = commonsSans())
+                BasicTextField(query, onQuery, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth())
             }
+            if (query.isNotEmpty()) Glyph(R.drawable.ic_close, context.tr("common.close")) { onQuery("") }
         }
+        LazyColumn(Modifier.weight(1f).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "discover-trending-label") { SectionLabel(context.tr("discover.trending")) }
         if (discover.isEmpty()) {
             item(key = "discover-empty") { EmptyCard(context.tr("discover.trending"), context.tr("discover.empty")) }
@@ -691,6 +696,7 @@ private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: Lis
                     }
                 }
             }
+        }
         }
     }
 }
@@ -751,7 +757,7 @@ internal fun Glyph(icon: Int, label: String, tint: Color = commonsInk(), bg: Col
 }
 
 @Composable
-private fun SurfaceCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun SurfaceCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(
         modifier
             .fillMaxWidth()
@@ -762,7 +768,7 @@ private fun SurfaceCard(modifier: Modifier = Modifier, content: @Composable () -
 }
 
 @Composable
-private fun EmptyCard(title: String, body: String) {
+internal fun EmptyCard(title: String, body: String) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(commonsSurface()).padding(22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -774,7 +780,7 @@ private fun EmptyCard(title: String, body: String) {
 }
 
 @Composable
-private fun Field(value: String, onValue: (String) -> Unit, placeholder: String) {
+internal fun Field(value: String, onValue: (String) -> Unit, placeholder: String) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(commonsSurface()).border(1.dp, LocalPalette.current.ink.copy(alpha = 0.06f), RoundedCornerShape(18.dp)).padding(12.dp)) {
         if (value.isEmpty()) Text(placeholder, color = LocalPalette.current.mute, fontFamily = commonsSans())
         BasicTextField(value, onValue, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth())
@@ -782,7 +788,7 @@ private fun Field(value: String, onValue: (String) -> Unit, placeholder: String)
 }
 
 @Composable
-private fun Pill(label: String, onClick: () -> Unit, filled: Boolean = false) {
+internal fun Pill(label: String, onClick: () -> Unit, filled: Boolean = false) {
     val palette = LocalPalette.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -808,17 +814,17 @@ private fun Pill(label: String, onClick: () -> Unit, filled: Boolean = false) {
 }
 
 @Composable
-private fun SectionLabel(title: String) {
+internal fun SectionLabel(title: String) {
     Text(title, fontWeight = FontWeight.SemiBold, fontFamily = commonsSans(), fontSize = 15.sp, color = LocalPalette.current.mute, modifier = Modifier.padding(top = 4.dp))
 }
 
 @Composable
-private fun Hairline() {
+internal fun Hairline() {
     Box(Modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.ink.copy(alpha = 0.08f)))
 }
 
 @Composable
-private fun AvatarFace(name: String, mediaId: String?, size: androidx.compose.ui.unit.Dp) {
+internal fun AvatarFace(name: String, mediaId: String?, size: androidx.compose.ui.unit.Dp) {
     val context = LocalContext.current
     var url by remember(mediaId) { mutableStateOf("") }
     LaunchedEffect(mediaId) {
@@ -887,10 +893,12 @@ private fun ToggleRow(label: String, checked: Boolean, onChecked: (Boolean) -> U
             checked = checked,
             onCheckedChange = onChecked,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.onInk,
-                checkedTrackColor = palette.ink,
-                uncheckedThumbColor = palette.mute,
-                uncheckedTrackColor = palette.paper,
+                checkedThumbColor = if (palette.dark) palette.paper else palette.onInk,
+                checkedTrackColor = if (palette.dark) palette.ink.copy(alpha = 0.78f) else palette.ink,
+                checkedBorderColor = Color.Transparent,
+                uncheckedThumbColor = if (palette.dark) palette.ink.copy(alpha = 0.82f) else palette.mute,
+                uncheckedTrackColor = if (palette.dark) palette.surface else palette.paper,
+                uncheckedBorderColor = palette.ink.copy(alpha = if (palette.dark) 0.22f else 0.14f),
             ),
         )
     }
@@ -1362,13 +1370,26 @@ private fun Settings(nav: NavHostController) {
     val activity = context as? ComponentActivity
     val home: HomeViewModel? = if (activity != null) viewModel(viewModelStoreOwner = activity) else null
     fun patch(body: JSONObject) {
+        val previous = profile
+        profile?.let { current ->
+            val next = JSONObject(current.toString())
+            val keys = body.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                next.put(key, body.opt(key))
+            }
+            profile = next
+        }
         scope.launch {
-            profile = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
                     context.commonsApp.api.patch("/api/v1/me", body)
                     context.commonsApp.api.get("/api/v1/me").optJSONObject("profile")
-                }.getOrNull()
-            } ?: profile
+                }
+            }
+            val updated = result.getOrNull()
+            if (updated != null) profile = updated
+            else if (result.isFailure) profile = previous
             home?.refreshMe(context.commonsApp.api)
         }
     }
@@ -1406,7 +1427,7 @@ private fun Settings(nav: NavHostController) {
     Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
         TopBar(context.tr("me.settings"), { nav.popBackStack() })
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.fillMaxSize().clipToBounds().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SectionLabel(context.tr("me.profile"))

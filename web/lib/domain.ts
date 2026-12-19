@@ -1953,7 +1953,8 @@ export async function rsvp(bag: Bag, eventId: string, status: string) {
 export async function discover(bag: Bag, query: string, category: string, peopleFilter = '') {
   const args: string[] = [bag.actor.realm];
   let sql = `SELECT c.*, (SELECT COUNT(*) FROM community_members m WHERE m.realm = c.realm AND m.community_id = c.id AND m.status = 'active') AS members
-    FROM communities c WHERE c.realm = ? AND c.status = 'active' AND c.kind IN ('public','special')`;
+    FROM communities c WHERE c.realm = ? AND c.status = 'active' AND c.kind IN ('public','special')
+    AND c.id NOT IN ('commons-general', 'commons-language', 'commons-makers') AND c.name != 'Commons Test Community'`;
   if (category) {
     sql += ` AND c.category = ?`;
     args.push(category);
