@@ -3,9 +3,10 @@ package cc.huhm.commons
 import android.graphics.Typeface
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,30 +23,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,9 +56,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -65,6 +70,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.util.Locale
@@ -117,7 +123,6 @@ fun commonsSans() = LocalSans.current
 @Composable
 fun commonsAccent() = LocalAccent.current
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CommonsTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -161,7 +166,6 @@ fun CommonsTheme(content: @Composable () -> Unit) {
             LocalSans provides sans,
             LocalAccent provides accent,
             LocalContentColor provides palette.ink,
-            LocalRippleConfiguration provides null,
         ) { content() }
     }
 }
@@ -196,11 +200,19 @@ private fun rememberSans(): FontFamily {
 @Composable
 fun InkButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val palette = LocalPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(80), label = "inkPress")
     Row(
         modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (pressed) 0.92f else 1f
+            }
             .clip(RoundedCornerShape(999.dp))
             .background(palette.ink)
-            .clickable(MutableInteractionSource(), null, onClick = onClick)
+            .clickable(interaction, ripple(), onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -247,7 +259,7 @@ private val TabIcons = listOf(
 fun GlassTabBar(
     labels: List<String>,
     index: Int,
-    progress: Float,
+    progressProvider: () -> Float,
     onSelect: (Int) -> Unit,
     onProgress: (Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -256,15 +268,26 @@ fun GlassTabBar(
     val view = LocalView.current
     val last = (labels.size - 1).coerceAtLeast(0)
     var dragging by remember { mutableStateOf(false) }
-    var dragProgress by remember { mutableFloatStateOf(progress) }
+    var dragProgress by remember { mutableFloatStateOf(index.toFloat()) }
     var lastCross by remember { mutableIntStateOf(index) }
-    val shown = if (dragging) dragProgress else progress
-    val slide = animateFloatAsState(
-        shown.coerceIn(-0.35f, last + 0.35f),
-        if (dragging) snap() else spring(dampingRatio = 0.75f, stiffness = 320f),
-        label = "pill",
-    )
-    val highlight = slide.value.roundToInt().coerceIn(0, last)
+    val progressRef = rememberUpdatedState(progressProvider)
+    val highlight by remember(last) {
+        derivedStateOf {
+            val live = if (dragging) dragProgress else progressRef.value()
+            live.roundToInt().coerceIn(0, last)
+        }
+    }
+    val pill = remember { Animatable(index.toFloat()) }
+    LaunchedEffect(last) {
+        snapshotFlow {
+            val live = if (dragging) dragProgress else progressRef.value()
+            live.coerceIn(-0.35f, last + 0.35f) to dragging
+        }.collectLatest { (target, isDragging) ->
+            val following = isDragging || abs(target - target.roundToInt()) > 0.001f
+            if (following) pill.snapTo(target)
+            else pill.animateTo(target, spring(dampingRatio = 0.85f, stiffness = 900f))
+        }
+    }
     LaunchedEffect(highlight) {
         if (highlight != lastCross) {
             lastCross = highlight
@@ -317,13 +340,14 @@ fun GlassTabBar(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val slot = maxWidth / labels.size
+            val slotPx = with(LocalDensity.current) { slot.toPx() }
             val pillShape = RoundedCornerShape(999.dp)
             val pillFill = if (palette.dark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.88f)
             val pillBorder = if (palette.dark) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.95f)
             Box(
                 Modifier
                     .padding(4.dp)
-                    .offset(x = slot * slide.value)
+                    .graphicsLayer { translationX = slotPx * pill.value }
                     .width((slot - 8.dp).coerceAtLeast(40.dp))
                     .fillMaxHeight()
                     .clip(pillShape)

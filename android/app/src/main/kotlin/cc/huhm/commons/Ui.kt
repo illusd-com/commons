@@ -23,10 +23,15 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +46,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.pager.HorizontalPager
@@ -52,6 +58,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,7 +107,14 @@ import kotlin.math.roundToInt
 @Composable
 fun CommonsNav(link: String?) {
     val nav = rememberNavController()
-    NavHost(nav, startDestination = "boot") {
+    NavHost(
+        nav,
+        startDestination = "boot",
+        enterTransition = { fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 16 } },
+        exitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { -it / 16 } },
+        popEnterTransition = { fadeIn(tween(180)) + slideInHorizontally(tween(180)) { -it / 16 } },
+        popExitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { it / 16 } },
+    ) {
         composable("boot") { Boot(nav, link) }
         composable(
             route = "sign?notice={notice}",
@@ -283,7 +297,9 @@ private fun Home(nav: NavHostController) {
     var barProgress by remember { mutableStateOf<Float?>(null) }
     var pagerScroll by remember { mutableStateOf<Job?>(null) }
     var skipEmptyDiscover by remember { mutableStateOf(true) }
-    val labels = listOf("tabs.chats", "tabs.friends", "tabs.communities", "tabs.discover", "tabs.me").map { context.tr(it) }
+    val labels = remember(Locale.getDefault().toLanguageTag()) {
+        listOf("tabs.chats", "tabs.friends", "tabs.communities", "tabs.discover", "tabs.me").map { context.tr(it) }
+    }
     val notifyPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun scrollPager(block: suspend () -> Unit) {
         pagerScroll?.cancel()
@@ -317,9 +333,8 @@ private fun Home(nav: NavHostController) {
         kotlinx.coroutines.delay(250)
         model.searchDiscover(api, query)
     }
-    val progress = barProgress ?: (pager.currentPage + pager.currentPageOffsetFraction)
     Box(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding()) {
-        HorizontalPager(pager, Modifier.fillMaxSize().padding(bottom = 104.dp)) { page ->
+        HorizontalPager(pager, Modifier.fillMaxSize().padding(bottom = 104.dp), beyondViewportPageCount = 1) { page ->
             when (page) {
                 0 -> ChatsPane(model.chats, model.loading) {
                     val id = it.optString("id")
@@ -396,7 +411,7 @@ private fun Home(nav: NavHostController) {
         GlassTabBar(
             labels = labels,
             index = pager.currentPage,
-            progress = progress,
+            progressProvider = { barProgress ?: (pager.currentPage + pager.currentPageOffsetFraction) },
             onSelect = { i ->
                 barProgress = null
                 haptic(view)
@@ -451,7 +466,7 @@ private fun ChatsPane(chats: List<JSONObject>, loading: Boolean, onClick: (JSONO
                 )
             }
         }
-        items(chats, key = { it.optString("id") }) { row ->
+        itemsIndexed(chats, key = { i, row -> row.optString("id").ifBlank { "chat-$i" } }) { _, row ->
             val title = row.optString("title").ifBlank { row.optString("name") }
             val preview = row.optJSONObject("lastMessage")?.optString("body").orEmpty()
             Row(
@@ -496,22 +511,27 @@ private fun FriendsPane(
     val incoming = requests.filter { it.optBoolean("incoming") }
     val outgoing = requests.filter { !it.optBoolean("incoming") }
     val visible = friends.filter { !it.optBoolean("hidden") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(context.tr("tabs.friends"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
-        SurfaceCard {
-            Field(handle, onHandle, context.tr("friends.byId"))
-            Spacer(Modifier.height(10.dp))
-            InkButton(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text(context.tr("friends.add")) }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item(key = "friends-title") {
+            Text(context.tr("tabs.friends"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill(context.tr("friends.scan"), onScan)
-            Pill(context.tr("friends.myQr"), onMyQr)
+        item(key = "friends-add") {
+            SurfaceCard {
+                Field(handle, onHandle, context.tr("friends.byId"))
+                Spacer(Modifier.height(10.dp))
+                InkButton(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text(context.tr("friends.add")) }
+            }
+        }
+        item(key = "friends-qr") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(context.tr("friends.scan"), onScan)
+                Pill(context.tr("friends.myQr"), onMyQr)
+            }
         }
         if (incoming.isNotEmpty()) {
-            SectionLabel(context.tr("friends.incoming"))
-            SurfaceCard {
-                incoming.forEachIndexed { i, req ->
-                    if (i > 0) Hairline()
+            item(key = "friends-incoming-label") { SectionLabel(context.tr("friends.incoming")) }
+            itemsIndexed(incoming, key = { i, req -> "in-" + req.optString("id").ifBlank { "$i" } }) { _, req ->
+                SurfaceCard {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AvatarFace(req.optString("fromName"), null, 40.dp)
                         Text(req.optString("fromName"), modifier = Modifier.weight(1f), fontFamily = commonsSans(), fontWeight = FontWeight.Medium)
@@ -522,10 +542,9 @@ private fun FriendsPane(
             }
         }
         if (outgoing.isNotEmpty()) {
-            SectionLabel(context.tr("friends.outgoing"))
-            SurfaceCard {
-                outgoing.forEachIndexed { i, req ->
-                    if (i > 0) Hairline()
+            item(key = "friends-outgoing-label") { SectionLabel(context.tr("friends.outgoing")) }
+            itemsIndexed(outgoing, key = { i, req -> "out-" + req.optString("id").ifBlank { "$i" } }) { _, req ->
+                SurfaceCard {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(req.optString("toName"), modifier = Modifier.weight(1f), fontFamily = commonsSans())
                         Pill(context.tr("friends.cancelRequest"), { req.optString("id").takeIf { it.isNotBlank() }?.let(onCancel) })
@@ -533,37 +552,42 @@ private fun FriendsPane(
                 }
             }
         }
-        SectionLabel(context.tr("tabs.friends"))
-        if (visible.isEmpty()) EmptyCard(context.tr("friends.emptyTitle"), context.tr("friends.emptyBody"))
-        else SurfaceCard {
-            visible.forEachIndexed { i, friend ->
-                if (i > 0) Hairline()
-                val name = friend.optString("nickname").ifBlank { friend.optString("displayName") }
-                Row(
-                    Modifier.fillMaxWidth().clickable { onOpenFriend(friend) }.padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    AvatarFace(name, friend.optString("avatarMediaId"), 44.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(name, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
-                        Text("@" + friend.optString("handle"), color = LocalPalette.current.mute, fontSize = 13.sp, fontFamily = commonsSans())
+        item(key = "friends-list-label") { SectionLabel(context.tr("tabs.friends")) }
+        if (visible.isEmpty()) {
+            item(key = "friends-empty") { EmptyCard(context.tr("friends.emptyTitle"), context.tr("friends.emptyBody")) }
+        } else {
+            itemsIndexed(visible, key = { i, friend ->
+                "friend-" + friend.optString("id").ifBlank { friend.optString("identityId") }.ifBlank { "$i" }
+            }) { _, friend ->
+                SurfaceCard {
+                    val name = friend.optString("nickname").ifBlank { friend.optString("displayName") }
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onOpenFriend(friend) }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AvatarFace(name, friend.optString("avatarMediaId"), 44.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(name, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
+                            Text("@" + friend.optString("handle"), color = LocalPalette.current.mute, fontSize = 13.sp, fontFamily = commonsSans())
+                        }
+                        Text(
+                            context.tr("friends.block"),
+                            color = LocalPalette.current.mute,
+                            fontSize = 12.sp,
+                            fontFamily = commonsSans(),
+                            modifier = Modifier.clickable { onBlock(friend) }.padding(6.dp),
+                        )
                     }
-                    Text(
-                        context.tr("friends.block"),
-                        color = LocalPalette.current.mute,
-                        fontSize = 12.sp,
-                        fontFamily = commonsSans(),
-                        modifier = Modifier.clickable { onBlock(friend) }.padding(6.dp),
-                    )
                 }
             }
         }
         if (people.isNotEmpty()) {
-            SectionLabel(context.tr("friends.recommendations"))
-            SurfaceCard {
-                people.forEachIndexed { i, person ->
-                    if (i > 0) Hairline()
+            item(key = "friends-recs-label") { SectionLabel(context.tr("friends.recommendations")) }
+            itemsIndexed(people, key = { i, person ->
+                "person-" + person.optString("id").ifBlank { person.optString("identityId") }.ifBlank { person.optString("handle") }.ifBlank { "$i" }
+            }) { _, person ->
+                SurfaceCard {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         AvatarFace(person.optString("displayName"), person.optString("avatarMediaId"), 40.dp)
                         Column(Modifier.weight(1f)) {
@@ -584,13 +608,17 @@ private fun FriendsPane(
 @Composable
 private fun CommunitiesPane(communities: List<JSONObject>, onCreate: () -> Unit, onOpen: (JSONObject) -> Unit) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(context.tr("tabs.communities"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
-            Pill(context.tr("communities.create"), onCreate, filled = true)
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item(key = "communities-header") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(context.tr("tabs.communities"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
+                Pill(context.tr("communities.create"), onCreate, filled = true)
+            }
         }
-        if (communities.isEmpty()) EmptyCard(context.tr("communities.emptyTitle"), context.tr("communities.emptyBody"))
-        communities.forEach { c ->
+        if (communities.isEmpty()) {
+            item(key = "communities-empty") { EmptyCard(context.tr("communities.emptyTitle"), context.tr("communities.emptyBody")) }
+        }
+        itemsIndexed(communities, key = { i, c -> c.optString("id").ifBlank { "community-$i" } }) { _, c ->
             SurfaceCard(Modifier.clickable { onOpen(c) }) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AvatarFace(c.optString("name"), c.optString("avatarMediaId"), 48.dp)
@@ -611,22 +639,28 @@ private fun CommunitiesPane(communities: List<JSONObject>, onCreate: () -> Unit,
 @Composable
 private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: List<JSONObject>, people: List<JSONObject>, onOpen: (JSONObject) -> Unit) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(context.tr("tabs.discover"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(commonsSurface()).padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(painterResource(R.drawable.ic_search), contentDescription = context.tr("discover.search"), tint = LocalPalette.current.mute, modifier = Modifier.size(18.dp))
-            Box(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp)) {
-                if (query.isEmpty()) Text(context.tr("discover.search"), color = LocalPalette.current.mute, fontFamily = commonsSans())
-                BasicTextField(query, onQuery, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth())
-            }
-            if (query.isNotEmpty()) Glyph(R.drawable.ic_close, context.tr("common.close")) { onQuery("") }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item(key = "discover-title") {
+            Text(context.tr("tabs.discover"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
         }
-        SectionLabel(context.tr("discover.trending"))
-        if (discover.isEmpty()) EmptyCard(context.tr("discover.trending"), context.tr("discover.empty"))
-        discover.forEach { c ->
+        item(key = "discover-search") {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(commonsSurface()).padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_search), contentDescription = context.tr("discover.search"), tint = LocalPalette.current.mute, modifier = Modifier.size(18.dp))
+                Box(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp)) {
+                    if (query.isEmpty()) Text(context.tr("discover.search"), color = LocalPalette.current.mute, fontFamily = commonsSans())
+                    BasicTextField(query, onQuery, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth())
+                }
+                if (query.isNotEmpty()) Glyph(R.drawable.ic_close, context.tr("common.close")) { onQuery("") }
+            }
+        }
+        item(key = "discover-trending-label") { SectionLabel(context.tr("discover.trending")) }
+        if (discover.isEmpty()) {
+            item(key = "discover-empty") { EmptyCard(context.tr("discover.trending"), context.tr("discover.empty")) }
+        }
+        itemsIndexed(discover, key = { i, c -> c.optString("id").ifBlank { "discover-$i" } }) { _, c ->
             SurfaceCard(Modifier.clickable { onOpen(c) }) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AvatarFace(c.optString("name"), c.optString("avatarMediaId"), 44.dp)
@@ -641,8 +675,10 @@ private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: Lis
                 }
             }
         }
-        SectionLabel(context.tr("discover.people"))
-        people.forEach { person ->
+        item(key = "discover-people-label") { SectionLabel(context.tr("discover.people")) }
+        itemsIndexed(people, key = { i, person ->
+            person.optString("id").ifBlank { person.optString("identityId") }.ifBlank { person.optString("handle") }.ifBlank { "discover-person-$i" }
+        }) { _, person ->
             SurfaceCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AvatarFace(person.optString("displayName"), person.optString("avatarMediaId"), 44.dp)
@@ -694,8 +730,20 @@ private fun MePane(me: JSONObject?, nav: NavHostController) {
 
 @Composable
 internal fun Glyph(icon: Int, label: String, tint: Color = commonsInk(), bg: Color = Color.Transparent, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(bg).clickable(MutableInteractionSource(), null, onClick = onClick),
+        Modifier
+            .size(40.dp)
+            .graphicsLayer {
+                val scale = if (pressed) 0.94f else 1f
+                scaleX = scale
+                scaleY = scale
+                alpha = if (pressed) 0.88f else 1f
+            }
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(interaction, ripple(bounded = false), onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(icon), contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
@@ -736,13 +784,21 @@ private fun Field(value: String, onValue: (String) -> Unit, placeholder: String)
 @Composable
 private fun Pill(label: String, onClick: () -> Unit, filled: Boolean = false) {
     val palette = LocalPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Text(
         label,
         modifier = Modifier
+            .graphicsLayer {
+                val scale = if (pressed) 0.97f else 1f
+                scaleX = scale
+                scaleY = scale
+                alpha = if (pressed) 0.9f else 1f
+            }
             .clip(RoundedCornerShape(999.dp))
             .background(if (filled) palette.ink else palette.surface)
             .border(1.dp, palette.ink.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
+            .clickable(interaction, ripple(), onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         color = if (filled) palette.onInk else palette.ink,
         fontFamily = commonsSans(),
@@ -1007,7 +1063,7 @@ private fun Chat(nav: NavHostController, id: String) {
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(commonsInk().copy(alpha = 0.08f)))
         LazyColumn(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            items(shown.size, key = { shown[it].optString("id") }) { index ->
+            items(shown.size, key = { i -> shown[i].optString("id").ifBlank { "msg-$i" } }) { index ->
                 val msg = shown[index]
                 val mine = meId.isNotEmpty() && msg.optString("senderId") == meId
                 val prev = shown.getOrNull(index - 1)
@@ -1080,8 +1136,9 @@ private fun Chat(nav: NavHostController, id: String) {
                     textStyle = TextStyle(fontFamily = commonsSans(), color = commonsInk(), fontSize = 16.sp),
                 )
             }
+            val sendInteraction = remember { MutableInteractionSource() }
             Box(
-                Modifier.size(40.dp).clip(CircleShape).background(if (ready) commonsInk() else Color.Transparent).clickable(MutableInteractionSource(), null) {
+                Modifier.size(40.dp).clip(CircleShape).background(if (ready) commonsInk() else Color.Transparent).clickable(sendInteraction, ripple(bounded = false)) {
                     if (!ready) {
                         if (recorder != null) {
                             val rec = recorder
@@ -1547,9 +1604,11 @@ private fun Notes(nav: NavHostController) {
                 }
             })
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (items.isEmpty()) EmptyCard(context.tr("notifications.title"), context.tr("notifications.empty"))
-            items.forEach { note ->
+        LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (items.isEmpty()) {
+                item(key = "notes-empty") { EmptyCard(context.tr("notifications.title"), context.tr("notifications.empty")) }
+            }
+            itemsIndexed(items, key = { i, note -> note.optString("id").ifBlank { "note-$i" } }) { _, note ->
                 SurfaceCard {
                     Text(note.optString("title"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
                     Text(note.optString("body"), fontFamily = commonsSans(), color = LocalPalette.current.mute, fontSize = 14.sp)
@@ -1570,13 +1629,17 @@ private fun Admin(nav: NavHostController) {
     }
     Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
         TopBar(context.tr("admin.title"), { nav.popBackStack() })
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill(context.tr("splash.word"), { realm = "commons" }, filled = realm == "commons")
-                Pill(context.tr("realm.splinklez"), { realm = "splinklez" }, filled = realm == "splinklez")
+        LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "admin-realms") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(context.tr("splash.word"), { realm = "commons" }, filled = realm == "commons")
+                    Pill(context.tr("realm.splinklez"), { realm = "splinklez" }, filled = realm == "splinklez")
+                }
             }
-            if (rows.isEmpty()) EmptyCard(context.tr("admin.requests"), context.tr("notifications.empty"))
-            rows.forEach { row ->
+            if (rows.isEmpty()) {
+                item(key = "admin-empty") { EmptyCard(context.tr("admin.requests"), context.tr("notifications.empty")) }
+            }
+            itemsIndexed(rows, key = { i, row -> row.optString("id").ifBlank { "admin-$i" } }) { _, row ->
                 SurfaceCard {
                     Text(row.optString("name"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))

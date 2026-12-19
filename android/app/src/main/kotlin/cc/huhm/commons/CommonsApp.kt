@@ -6,6 +6,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.SvgDecoder
 import okhttp3.OkHttpClient
+import java.util.concurrent.ConcurrentHashMap
 
 class CommonsApp : Application(), ImageLoaderFactory {
     lateinit var api: Api
@@ -28,16 +29,16 @@ class CommonsApp : Application(), ImageLoaderFactory {
         return ImageLoader.Builder(this)
             .okHttpClient(client)
             .components { add(SvgDecoder.Factory()) }
-            // Software bitmaps so stickers and photos composite on software GL (emulator screenshots).
-            .allowHardware(false)
             .crossfade(true)
             .build()
     }
 }
 
+private val trIds = ConcurrentHashMap<String, Int>()
+
 fun Context.tr(key: String, vararg args: Any): String {
     val name = key.replace('.', '_')
-    val id = resources.getIdentifier(name, "string", packageName)
+    val id = trIds.computeIfAbsent(name) { resources.getIdentifier(it, "string", packageName) }
     if (id == 0) return key
     return if (args.isEmpty()) getString(id) else getString(id, *args)
 }
