@@ -88,6 +88,7 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.1")
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.security:security-crypto:1.0.0")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
 }

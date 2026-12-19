@@ -479,6 +479,8 @@ private fun Chat(nav: NavHostController, id: String) {
     var roomMenu by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf("") }
+    var ec1On by remember { mutableStateOf(false) }
+    var ec1Epoch by remember { mutableStateOf(0) }
     var hits by remember { mutableStateOf<List<JSONObject>?>(null) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var speed by remember { mutableFloatStateOf(1f) }
@@ -488,7 +490,10 @@ private fun Chat(nav: NavHostController, id: String) {
     val ready = text.isNotBlank()
     val swap = animateFloatAsState(if (ready) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 420f), label = "send")
     suspend fun reload() {
-        messages = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/rooms/$id/messages").arr("messages") }
+        messages = withContext(Dispatchers.IO) {
+            val rows = context.commonsApp.api.get("/api/v1/rooms/$id/messages").arr("messages")
+            Ec1Session.reveal(rows, id, ec1Epoch, ec1On)
+        }
     }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
@@ -520,6 +525,9 @@ private fun Chat(nav: NavHostController, id: String) {
     LaunchedEffect(id) {
         val api = context.commonsApp.api
         meId = withContext(Dispatchers.IO) { api.get("/api/v1/me").optJSONObject("identity")?.optString("id").orEmpty() }
+        val session = withContext(Dispatchers.IO) { runCatching { Ec1Session.open(context, id, meId) }.getOrDefault(false to 0) }
+        ec1On = session.first
+        ec1Epoch = session.second
         val chat = withContext(Dispatchers.IO) { api.get("/api/v1/chats").arr("chats").find { it.optString("id") == id } }
         title = chat?.optString("title").orEmpty()
         communityId = chat?.optString("communityId").orEmpty()
@@ -536,7 +544,9 @@ private fun Chat(nav: NavHostController, id: String) {
                 if (seen > 0L && System.currentTimeMillis() - seen < 300_000L) context.tr("chat.online") else ""
             }
         }
-        messages = withContext(Dispatchers.IO) { api.get("/api/v1/rooms/$id/messages").arr("messages") }
+        messages = withContext(Dispatchers.IO) {
+            Ec1Session.reveal(api.get("/api/v1/rooms/$id/messages").arr("messages"), id, session.second, session.first)
+        }
         stickers = withContext(Dispatchers.IO) { loadStickers(context) }
     }
     LaunchedEffect(messages) {
@@ -683,9 +693,14 @@ private fun Chat(nav: NavHostController, id: String) {
                     replyTo = null
                     scope.launch {
                         withContext(Dispatchers.IO) {
-                            val payload = JSONObject().put("kind", "text").put("body", body).put("clientMsgId", java.util.UUID.randomUUID().toString())
-                            if (reply != null) payload.put("replyTo", reply)
-                            context.commonsApp.api.post("/api/v1/rooms/$id/messages", payload)
+                            if (ec1On) {
+                                val seq = (messages.maxOfOrNull { it.optInt("seq") } ?: 0) + 1
+                                Ec1Session.sendText(context, id, meId, ec1Epoch, body, seq, reply)
+                            } else {
+                                val payload = JSONObject().put("kind", "text").put("body", body).put("clientMsgId", java.util.UUID.randomUUID().toString())
+                                if (reply != null) payload.put("replyTo", reply)
+                                context.commonsApp.api.post("/api/v1/rooms/$id/messages", payload)
+                            }
                         }
                         reload()
                     }

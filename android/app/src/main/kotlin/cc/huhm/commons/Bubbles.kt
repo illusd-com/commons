@@ -118,7 +118,9 @@ fun MessageBubble(
             VoiceBubble(url, msg, ink, speed, onSpeed)
             return@Column
         }
-        if (msg.optString("body").isNotBlank()) {
+        if (msg.optBoolean("locked")) {
+            Text("Encrypted", color = ink, fontFamily = commonsSans(), fontSize = 15.sp)
+        } else if (msg.optString("body").isNotBlank()) {
             Text(msg.optString("body"), color = ink, fontFamily = commonsSans(), fontSize = 15.sp)
         }
     }
