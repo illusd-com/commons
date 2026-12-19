@@ -51,7 +51,6 @@ export const SCHEMA: string[] = [
     PRIMARY KEY (realm, identity_id)
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_handle ON profiles(realm, lower(handle)) WHERE handle IS NOT NULL`,
-  `CREATE INDEX IF NOT EXISTS idx_profiles_official ON profiles(realm, official) WHERE official = 1`,
   `CREATE TABLE IF NOT EXISTS communities (
     realm TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -633,4 +632,9 @@ export const SCHEMA: string[] = [
     created_at INTEGER NOT NULL,
     PRIMARY KEY (realm, id)
   )`,
+];
+
+/** Indexes that reference columns added by ALTER TABLE in migrateSchema. */
+export const POST_ALTER_INDEXES: string[] = [
+  `CREATE INDEX IF NOT EXISTS idx_profiles_official ON profiles(realm, official) WHERE official = 1`,
 ];

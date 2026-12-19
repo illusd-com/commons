@@ -186,7 +186,10 @@ export function createApp(deps: AppDeps) {
   let housekeptAt = 0;
 
   async function boot() {
-    ready ??= ensureSchema(deps.db);
+    ready ??= ensureSchema(deps.db).catch((err) => {
+      ready = null;
+      throw err;
+    });
     await ready;
     const now = nowFn();
     if (now - housekeptAt < 3600000) return;
