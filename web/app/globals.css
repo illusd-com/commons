@@ -1785,6 +1785,7 @@ html[data-glass='save'] .msg.show-reacts .reacts {
 }
 
 .ec1-lock { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 11px; font-style: normal; color: var(--mute); }
+.ec1-alert { margin: 8px 12px 0; padding: 8px 12px; border-radius: 12px; background: #f4c27a; color: #3b2a12; font-size: 13px; }
 .ec1-band { display: block; height: 4px; width: 72px; margin: 0 8px 4px; border: 0; padding: 0; border-radius: 999px; }
 .role-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); font-size: 10px; font-weight: 550; }
 .composer-tools { display: flex; align-items: center; gap: 6px; padding: 0 8px 4px; }

@@ -7,7 +7,7 @@ const id = str(80);
 const messageBody = z
   .object({
     kind: z.enum(['text', 'image', 'sticker', 'voice', 'announce', 'ec1', 'poll']).optional(),
-    body: str(24000).optional(),
+    body: str(400000).optional(),
     mediaIds: z.array(id).max(10).optional(),
     stickerId: str(40).optional(),
     replyTo: id.optional(),
@@ -115,7 +115,7 @@ function schemaFor(method: string, parts: string[]): z.ZodType | null {
   if (a === 'ec1' && b === 'keys' && method === 'PUT') {
     return z.object({
       deviceId: id,
-      publicJwk: z.object({ kty: str(10), crv: str(20), x: str(200), y: str(200), sx: str(200).optional(), sy: str(200).optional(), sig: str(200).optional() }),
+      publicJwk: z.object({ v: z.literal(2), deviceId: id, ed25519: str(100), x25519: str(100), mlkem: str(2000), sig: str(120) }),
     });
   }
   if (a === 'communities' && c === 'events' && method === 'POST') {

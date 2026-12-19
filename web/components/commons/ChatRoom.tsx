@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import {
+  acceptWrap,
+  bodyFromPacket,
+  createEpoch,
   decryptMessage,
   encryptMessage,
   forgetSecrets,
@@ -9,16 +12,11 @@ import {
   loadOrCreateIdentity,
   openFile,
   openLocal,
-  peerSignJwk,
-  publishBundle,
-  recallSecret,
-  rememberSecret,
+  packetFromBody,
   sealFile,
   sealLocal,
-  unwrapSecret,
-  wrapSecret,
-  wrapSecretV2,
-  type Envelope,
+  subscribeSecurity,
+  verifyPublicBundle,
   type FileSeal,
   type Payload,
   type PublicBundle,
@@ -166,7 +164,7 @@ export function ChatRoom({ id }: { id: string }) {
   const [slow, setSlow] = useState(0);
   const [readMode, setReadMode] = useState<boolean | null>(null);
   const [myJwk, setMyJwk] = useState<PublicBundle | null>(null);
-  const [roomSecret, setRoomSecret] = useState<Uint8Array | null>(null);
+  const [securityAlert, setSecurityAlert] = useState('');
   const [selected, setSelected] = useState<Msg | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [threadMsgs, setThreadMsgs] = useState<Msg[]>([]);
@@ -180,10 +178,8 @@ export function ChatRoom({ id }: { id: string }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [cardOpen, setCardOpen] = useState(false);
   const deviceRef = useRef('');
-  const privRef = useRef<CryptoKey | null>(null);
-  const signRef = useRef<CryptoKey | null>(null);
-  const secretRef = useRef<Uint8Array | null>(null);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionRef = useRef(false);
   const rawRef = useRef<Msg[]>([]);
   const seenRef = useRef(new Map<string, Msg>());
   const box = useRef<HTMLDivElement>(null);
@@ -196,10 +192,9 @@ export function ChatRoom({ id }: { id: string }) {
   msgsRef.current = msgs;
 
   async function reveal(list: Msg[]) {
-    const secret = secretRef.current;
     const out: Msg[] = [];
     for (const m of list) {
-      if (m.kind !== 'ec1' || m.state === 'recalled' || !m.body || !secret) {
+      if (m.kind !== 'ec1' || m.state === 'recalled' || !m.body || !sessionRef.current) {
         out.push(m);
         continue;
       }
@@ -210,9 +205,7 @@ export function ChatRoom({ id }: { id: string }) {
         continue;
       }
       try {
-        const env = JSON.parse(m.body) as Envelope;
-        const deviceId = env.v === 2 ? env.deviceId : '';
-        const opened = await decryptMessage(secret, { roomId: id, senderId: m.senderId || '', epoch: Number(m.meta?.epoch || 0), seq: m.seq, deviceId }, env);
+        const opened = await decryptMessage(id, Number(m.meta?.epoch || 0), packetFromBody(m.body));
         const payload = opened.payload as Payload;
         const files = payload.files || [];
         const attachments = await Promise.all(m.attachments.map(async (att) => {
@@ -232,7 +225,7 @@ export function ChatRoom({ id }: { id: string }) {
           body: payload.body || '',
           hex: opened.hex,
           color: opened.color,
-          recipe: opened.recipe,
+          recipe: String(opened.recipe),
           files,
           attachments,
           kind: payload.t === 'image' ? 'image' : payload.t === 'voice' ? 'voice' : payload.t === 'sticker' ? 'sticker' : m.kind,
@@ -241,6 +234,7 @@ export function ChatRoom({ id }: { id: string }) {
         seenRef.current.set(cacheKey, next);
         out.push(next);
       } catch {
+        setSecurityAlert('auth');
         out.push({ ...m, body: '', locked: true });
       }
     }
@@ -263,78 +257,64 @@ export function ChatRoom({ id }: { id: string }) {
   async function refreshSecret(userId: string) {
     const ident = await loadOrCreateIdentity(userId);
     deviceRef.current = ident.deviceId;
-    privRef.current = ident.privateKey;
-    setMyJwk(ident.publicJwk);
-    signRef.current = ident.signKey;
-    await api('/api/v1/ec1/keys', { method: 'PUT', body: JSON.stringify({ deviceId: ident.deviceId, publicJwk: publishBundle(ident) }) });
+    setMyJwk(ident.bundle);
+    await api('/api/v1/ec1/keys', { method: 'PUT', body: JSON.stringify({ deviceId: ident.deviceId, publicJwk: ident.bundle }) });
     const state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1?device=${encodeURIComponent(ident.deviceId)}`);
     setEc1On(state.enabled);
     setEpoch(state.epoch || 0);
-    const cached = recallSecret(userId, id, state.epoch || 0);
-    if (cached) {
-      secretRef.current = cached;
-      setRoomSecret(cached);
-    } else if (state.enabled && state.myWrap && state.wrapperId && state.wrapperDevice) {
+    const members = state.keys.map((k) => k.publicJwk).filter((bundle) => verifyPublicBundle(bundle));
+    if (state.enabled && state.myWrap && state.wrapperId && state.wrapperDevice) {
       const wrapper = state.keys.find((k) => k.identityId === state.wrapperId && k.deviceId === state.wrapperDevice);
-      if (wrapper) {
-        const secret = await unwrapSecret(ident.privateKey, wrapper.publicJwk, state.myWrap, `${id}|${state.epoch}|${userId}|${ident.deviceId}`, peerSignJwk(wrapper.publicJwk));
-        secretRef.current = secret;
-        setRoomSecret(secret);
-        rememberSecret(userId, id, state.epoch, secret);
+      if (!wrapper || !verifyPublicBundle(wrapper.publicJwk)) {
+        setSecurityAlert('identity');
+        sessionRef.current = false;
+      } else {
+        await acceptWrap(id, state.epoch, state.myWrap, wrapper.publicJwk, members);
+        sessionRef.current = true;
       }
-    }
+    } else sessionRef.current = false;
     if (rawRef.current.length) setMsgs(await reveal(rawRef.current));
     try {
       const room = await api<{ room: { draft?: string; ec1?: boolean } }>(`/api/v1/rooms/${id}`);
       const draft = room.room.draft || '';
       if (!draft) return;
-      if (isSealedDraft(draft) && secretRef.current) setText(await openLocal(secretRef.current, `draft|${id}|${userId}`, draft));
+      if (isSealedDraft(draft) && sessionRef.current) setText(await openLocal(id, `draft|${id}|${userId}`, draft));
       else if (!room.room.ec1) setText(draft);
     } catch {
-      /* keep the composer as the user left it */
+      setSecurityAlert('auth');
     }
   }
 
   async function enableEc1() {
-    const priv = privRef.current;
-    const sign = signRef.current;
-    if (!me || !priv || !myJwk) return;
+    if (!me || !myJwk) return;
     let state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1?device=${encodeURIComponent(deviceRef.current)}`);
-    let secret = secretRef.current;
-    if (state.enabled && !secret) {
+    if (state.enabled && !sessionRef.current) {
       await refreshSecret(me);
-      secret = secretRef.current;
       state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1?device=${encodeURIComponent(deviceRef.current)}`);
     }
     const nextEpoch = state.enabled ? state.epoch : 1;
-    if (!secret) {
-      if (state.enabled) return;
-      secret = crypto.getRandomValues(new Uint8Array(32));
-    }
+    if (state.enabled && sessionRef.current) return;
     const keys = state.keys.some((k) => k.deviceId === deviceRef.current) ? state.keys : [...state.keys, { identityId: me, deviceId: deviceRef.current, publicJwk: myJwk }];
-    const wraps = [];
-    for (const key of keys) {
-      wraps.push({
-        identityId: key.identityId,
-        deviceId: key.deviceId,
-        wrap: sign && key.publicJwk.sx
-          ? await wrapSecretV2(priv, sign, key.publicJwk, secret, `${id}|${nextEpoch}|${key.identityId}|${key.deviceId}`)
-          : await wrapSecret(priv, key.publicJwk, secret, `${id}|${nextEpoch}|${key.identityId}|${key.deviceId}`),
-      });
+    const members = keys.map((k) => k.publicJwk).filter((bundle) => verifyPublicBundle(bundle));
+    if (members.length !== keys.length) {
+      setSecurityAlert('identity');
+      return;
     }
+    const created = await createEpoch(id, nextEpoch, members);
+    const wraps = created.wraps.map((item) => {
+      const key = keys.find((k) => k.deviceId === item.deviceId);
+      return { identityId: key?.identityId || me, deviceId: item.deviceId, wrap: item.wrap };
+    });
     state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1`, { method: 'POST', body: JSON.stringify({ deviceId: deviceRef.current, wraps }) });
-    secretRef.current = secret;
-    setRoomSecret(secret);
-    rememberSecret(me, id, state.epoch || nextEpoch, secret);
+    sessionRef.current = true;
     setEc1On(true);
     setEpoch(state.epoch || nextEpoch);
   }
 
   async function persistDraft(value: string) {
     if (ec1On) {
-      const secret = secretRef.current;
-      if (!secret) return;
-      const draft = value ? await sealLocal(secret, `draft|${id}|${me}`, value) : '';
+      if (!sessionRef.current) return;
+      const draft = value ? await sealLocal(id, `draft|${id}|${me}`, value) : '';
       await api(`/api/v1/rooms/${id}/prefs`, { method: 'POST', body: JSON.stringify({ draft }) });
       return;
     }
@@ -351,7 +331,7 @@ export function ChatRoom({ id }: { id: string }) {
     const put = await fetch(created.uploadUrl, { method: 'PUT', body: new Blob([sealed.packed.buffer.slice(sealed.packed.byteOffset, sealed.packed.byteOffset + sealed.packed.byteLength) as ArrayBuffer]), headers: { 'content-type': 'application/octet-stream' } });
     if (!put.ok) throw new Error('upload');
     await api(`/api/v1/media/${created.mediaId}/complete`, { method: 'POST', body: '{}' });
-    return { mediaId: created.mediaId, key: sealed.key, nonce: sealed.nonce, mime };
+    return { mediaId: created.mediaId, key: sealed.key, mime };
   }
 
   useEffect(() => {
@@ -383,6 +363,8 @@ export function ChatRoom({ id }: { id: string }) {
   }, [id]);
 
   useEffect(() => { if (title) setAmbient(title); }, [title]);
+
+  useEffect(() => subscribeSecurity((event) => setSecurityAlert(event.code)), []);
 
   useEffect(() => {
     if (panel !== 'members' || !communityId) return;
@@ -482,9 +464,8 @@ export function ChatRoom({ id }: { id: string }) {
     try {
       const base = { replyTo, clientMsgId: optimistic.id, ttlSec: ttl, silent, ...rest };
       if (ec1On) {
-        if (!secretRef.current) await refreshSecret(me);
-        const secret = secretRef.current;
-        if (!secret) throw new Error('ec1');
+        if (!sessionRef.current) await refreshSecret(me);
+        if (!sessionRef.current) throw new Error('ec1');
         const files = Array.isArray(rest.ec1Files) ? rest.ec1Files as FileSeal[] : [];
         const payload: Payload = {
           t: kind === 'text' || !kind ? 'text' : kind,
@@ -496,11 +477,11 @@ export function ChatRoom({ id }: { id: string }) {
         const mediaIds = files.map((f) => f.mediaId);
         for (let attempt = 0; attempt < 3; attempt++) {
           const seq = nextSeq();
-          const sealed = await encryptMessage(secret, { roomId: id, senderId: me, epoch, seq, deviceId: deviceRef.current }, payload);
+          const sealed = await encryptMessage(id, me, epoch, payload);
           try {
             await api(`/api/v1/rooms/${id}/messages`, {
               method: 'POST',
-              body: JSON.stringify({ ...base, kind: 'ec1', body: JSON.stringify(sealed.envelope), seq, epoch, mediaIds }),
+              body: JSON.stringify({ ...base, kind: 'ec1', body: bodyFromPacket(sealed.packet), seq, epoch, mediaIds }),
             });
             break;
           } catch (err) {
@@ -615,6 +596,7 @@ export function ChatRoom({ id }: { id: string }) {
           </div>
         ) : null}
       </header>
+      {securityAlert ? <div className="ec1-alert" role="alert">{t('chat.ec1Alert')}</div> : null}
       <CallStage roomId={id} />
       <div className="messages" ref={box}>
         <div data-older="" className="older-sentinel" />
@@ -840,7 +822,7 @@ export function ChatRoom({ id }: { id: string }) {
               members={members}
               myJwk={myJwk}
               ec1={ec1On}
-              ec1Secret={roomSecret}
+              sessionReady={sessionRef.current}
               slow={slow}
               readReceipts={readMode}
               onRead={(value) => { setReadMode(value); void api(`/api/v1/rooms/${id}/prefs`, { method: 'POST', body: JSON.stringify({ readReceipts: value }) }); }}

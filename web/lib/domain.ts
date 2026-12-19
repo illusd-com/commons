@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import { one, q, run } from './db';
 import { isListedAdmin, randomToken } from './auth';
 import { createMediaStore, assertUpload, makeThumb, normalizeImage, sniff, type MediaStore } from './media';
-import { verifyBundle, type PublicBundle } from './ec1';
+import { verifyPublicBundle, type PublicBundle } from './ec1-codec';
 import { isRtcKind, payloadText, presencePeers, readPayload, RTC_STALE_MS, visibleSignals, type SignalRow } from './rtc';
 import { containsLink, isPublicHttpUrl, maskText, mentionsOf, messageLimits, precheckText, rateLimit, sanitizePreview } from './safety';
 import { normalizeLocale, t as tr } from './i18n';
@@ -1238,7 +1238,7 @@ export async function postMessage(bag: Bag, roomId: string, body: Row) {
   if (ec1) {
     if (n(room.ec1) !== 1) throw new HttpError(400, 'invalid');
     if (Number(body.epoch) !== n(room.ec1_epoch)) throw new HttpError(400, 'invalid');
-    if (text.length < 2 || text.length > 24000) throw new HttpError(400, 'invalid');
+    if (text.length < 8 || text.length > 400000 || !text.startsWith('ec1b:')) throw new HttpError(400, 'invalid');
   } else {
     const max = s(room.type) === 'community' ? 500 : 4000;
     if (text.length > max) throw new HttpError(400, 'invalid');
@@ -2319,9 +2319,8 @@ export async function pollEvents(bag: Bag, after: number) {
 
 function publicJwkOk(value: unknown): value is PublicBundle {
   if (!value || typeof value !== 'object') return false;
-  const o = value as Row;
-  if (o.d) return false;
-  return o.kty === 'EC' && o.crv === 'P-256' && typeof o.x === 'string' && typeof o.y === 'string' && s(o.x).length < 200 && s(o.y).length < 200;
+  const o = value as PublicBundle;
+  return o.v === 2 && typeof o.deviceId === 'string' && typeof o.ed25519 === 'string' && typeof o.x25519 === 'string' && typeof o.mlkem === 'string' && typeof o.sig === 'string' && verifyPublicBundle(o);
 }
 
 async function audienceIds(bag: Bag, room: Row): Promise<string[]> {
@@ -2341,15 +2340,8 @@ async function audienceIds(bag: Bag, room: Row): Promise<string[]> {
 
 export async function publishEc1Key(bag: Bag, body: Row) {
   const deviceId = typeof body.deviceId === 'string' ? body.deviceId.slice(0, 80) : '';
-  if (!deviceId || !publicJwkOk(body.publicJwk)) throw new HttpError(400, 'invalid');
-  const jwk = body.publicJwk;
-  const bundle: PublicBundle = { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y };
-  if (typeof jwk.sx === 'string' && typeof jwk.sy === 'string' && typeof jwk.sig === 'string') {
-    bundle.sx = jwk.sx.slice(0, 200);
-    bundle.sy = jwk.sy.slice(0, 200);
-    bundle.sig = jwk.sig.slice(0, 200);
-    if (!(await verifyBundle(deviceId, bundle))) throw new HttpError(400, 'invalid');
-  }
+  if (!deviceId || !publicJwkOk(body.publicJwk) || body.publicJwk.deviceId !== deviceId) throw new HttpError(400, 'invalid');
+  const bundle = body.publicJwk;
   await run(
     bag.db,
     `INSERT INTO ec1_keys (realm, identity_id, device_id, public_jwk, created_at) VALUES (?, ?, ?, ?, ?)

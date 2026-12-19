@@ -1,159 +1,160 @@
+import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Ec1Error, unb64, verifyPublicBundle } from './ec1-codec';
+import { inspectVault, vaultContains } from './ec1-keystore';
+import { engineIdentitySecret } from './ec1-worker';
 import {
-  Ec1Error,
-  chacha20poly1305Decrypt,
-  chacha20poly1305Encrypt,
+  acceptWrap,
+  createEpoch,
   decryptMessage,
   encryptMessage,
-  encryptMessageV1,
-  generateDeviceIdentity,
-  generateIdentity,
-  importPrivateJwk,
-  openFile,
-  openLocal,
-  publishBundle,
-  safetyNumber,
-  sealFile,
-  sealLocal,
-  unwrapSecret,
-  verifyBundle,
-  wrapSecret,
-  wrapSecretV2,
-  type Aad,
+  loadOrCreateIdentity,
+  type PublicBundle,
 } from './ec1';
 
-function hex(s: string): Uint8Array {
-  const clean = s.replace(/\s+/g, '');
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-  return out;
-}
-
-test('ChaCha20-Poly1305 matches RFC 8439', () => {
-  const key = hex('808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f');
-  const nonce = hex('070000004041424344454647');
-  const aad = hex('50515253c0c1c2c3c4c5c6c7');
-  const plain = new TextEncoder().encode("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.");
-  const expect = hex(
-    'd31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691',
-  );
-  const ct = chacha20poly1305Encrypt(key, nonce, plain, aad);
-  assert.deepEqual(ct, expect);
-  assert.deepEqual(chacha20poly1305Decrypt(key, nonce, ct, aad), plain);
-});
-
-const aad: Aad = { roomId: 'room-1', senderId: 'user-1', epoch: 1, seq: 4, deviceId: 'dev-1' };
-
-test('v2 round-trip hides length and binds the ratchet', async () => {
-  const ikm = crypto.getRandomValues(new Uint8Array(32));
-  const payload = { t: 'text', body: 'hello commons', n: 7 };
-  const sealed = await encryptMessage(ikm, aad, payload);
-  assert.equal(sealed.envelope.v, 2);
-  assert.equal(sealed.recipe, 'v2');
-  const json = JSON.stringify(payload);
-  assert.ok(unpackedLen(sealed.envelope.ct) > json.length, 'frame padding and tags increase the ciphertext');
-  const opened = await decryptMessage(ikm, aad, sealed.envelope);
-  assert.deepEqual(opened.payload, payload);
-  assert.equal(opened.hex, sealed.hex);
-});
-
-test('v1 envelopes still open after the upgrade', async () => {
-  const ikm = crypto.getRandomValues(new Uint8Array(32));
-  const seen = new Set<string>();
-  const payload = { body: 'legacy' };
-  for (let i = 0; i < 40 && seen.size < 2; i++) {
-    const sealed = await encryptMessageV1(ikm, aad, payload);
-    const opened = await decryptMessage(ikm, aad, sealed.envelope);
-    assert.deepEqual(opened.payload, payload);
-    seen.add(sealed.recipe);
-  }
-  assert.deepEqual([...seen].sort(), ['A', 'B']);
-});
-
-test('AAD tamper and ciphertext tamper are rejected', async () => {
-  const ikm = crypto.getRandomValues(new Uint8Array(32));
-  const sealed = await encryptMessage(ikm, aad, { body: 'secret' });
-  await assert.rejects(() => decryptMessage(ikm, { ...aad, seq: aad.seq + 1 }, sealed.envelope), Ec1Error);
-  await assert.rejects(() => decryptMessage(ikm, { ...aad, roomId: 'other' }, sealed.envelope), Ec1Error);
-  await assert.rejects(() => decryptMessage(ikm, { ...aad, senderId: 'other' }, sealed.envelope), Ec1Error);
-  await assert.rejects(() => decryptMessage(ikm, { ...aad, epoch: 2 }, sealed.envelope), Ec1Error);
-  await assert.rejects(() => decryptMessage(ikm, { ...aad, deviceId: 'other' }, sealed.envelope), Ec1Error);
-  const env = sealed.envelope;
-  if (env.v === 2) {
-    await assert.rejects(() => decryptMessage(ikm, aad, { ...env, deviceId: 'other' }), Ec1Error);
-  }
-  const flipped: typeof sealed.envelope = { ...sealed.envelope, ct: flip(sealed.envelope.ct) };
-  await assert.rejects(() => decryptMessage(ikm, aad, flipped), Ec1Error);
-});
-
-test('later ratchet steps do not reopen earlier counters with a stolen later chain', async () => {
-  const ikm = crypto.getRandomValues(new Uint8Array(32));
-  const first = await encryptMessage(ikm, { ...aad, seq: 1 }, { body: 'one' });
-  const second = await encryptMessage(ikm, { ...aad, seq: 2 }, { body: 'two' });
-  assert.notEqual(first.envelope.ct, second.envelope.ct);
-  assert.deepEqual((await decryptMessage(ikm, { ...aad, seq: 1 }, first.envelope)).payload, { body: 'one' });
-  assert.deepEqual((await decryptMessage(ikm, { ...aad, seq: 2 }, second.envelope)).payload, { body: 'two' });
-});
-
-test('ECDH wrap round-trip for a peer and for self', async () => {
-  const a = await generateIdentity();
-  const b = await generateIdentity();
-  const aPriv = await importPrivateJwk(a.privateJwk);
-  const bPriv = await importPrivateJwk(b.privateJwk);
-  const secret = crypto.getRandomValues(new Uint8Array(32));
-  const wrap = await wrapSecret(aPriv, b.publicJwk, secret, 'room|1|bob|dev');
-  const opened = await unwrapSecret(bPriv, a.publicJwk, wrap, 'room|1|bob|dev');
-  assert.deepEqual(opened, secret);
-  const self = await wrapSecret(aPriv, a.publicJwk, secret, 'self');
-  assert.deepEqual(await unwrapSecret(aPriv, a.publicJwk, self, 'self'), secret);
-  await assert.rejects(() => unwrapSecret(bPriv, a.publicJwk, wrap, 'room|1|bob|other'), Ec1Error);
-});
-
-test('signed ephemeral wrap rejects a swapped sender key', async () => {
-  const a = await generateDeviceIdentity();
-  const b = await generateDeviceIdentity();
-  const mallory = await generateDeviceIdentity();
-  assert.equal(await verifyBundle(a.deviceId, publishBundle(a)), true);
-  const secret = crypto.getRandomValues(new Uint8Array(32));
-  const wrap = await wrapSecretV2(a.privateKey, a.signKey, b.publicJwk, secret, 'room|2|bob|dev');
-  const opened = await unwrapSecret(b.privateKey, a.publicJwk, wrap, 'room|2|bob|dev', a.signJwk);
-  assert.deepEqual(opened, secret);
-  await assert.rejects(() => unwrapSecret(b.privateKey, a.publicJwk, wrap, 'room|2|bob|dev', mallory.signJwk), Ec1Error);
-  await assert.rejects(() => unwrapSecret(b.privateKey, mallory.publicJwk, wrap, 'room|2|bob|dev', a.signJwk), Ec1Error);
-});
-
-test('drafts and files seal locally before they leave the device', async () => {
-  const secret = crypto.getRandomValues(new Uint8Array(32));
-  const draft = await sealLocal(secret, 'draft|room-1|user-1', 'typing in realtime');
-  assert.equal(draft.startsWith('ec1d:'), true);
-  assert.equal(await openLocal(secret, 'draft|room-1|user-1', draft), 'typing in realtime');
-  await assert.rejects(() => openLocal(secret, 'draft|room-1|other', draft), Ec1Error);
-  const bytes = crypto.getRandomValues(new Uint8Array(64));
-  const sealed = await sealFile(bytes, 'image/jpeg', 'room-1|1');
-  const opened = await openFile(sealed.packed, sealed.key, 'image/jpeg', 'room-1|1');
-  assert.deepEqual(opened, bytes);
-  await assert.rejects(() => openFile(sealed.packed, sealed.key, 'image/png', 'room-1|1'), Ec1Error);
-});
-
-test('safety numbers cover signing keys', async () => {
-  const a = await generateDeviceIdentity();
-  const b = await generateDeviceIdentity();
-  const one = await safetyNumber(a.publicJwk, b.publicJwk, a.signJwk, b.signJwk);
-  const two = await safetyNumber(b.publicJwk, a.publicJwk, b.signJwk, a.signJwk);
-  assert.deepEqual(one.groups, two.groups);
-  assert.equal(one.groups.length, 12);
-});
-
-function unpackedLen(b64: string): number {
-  const bin = atob(b64);
-  return bin.length;
-}
-
-function flip(b64: string): string {
-  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  bytes[0] ^= 0xff;
+function flipPacket(packet: string, index: number): string {
+  const bytes = unb64(packet);
+  bytes[index] ^= 0xff;
   let s = '';
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s);
 }
+
+async function pair() {
+  const alice = await loadOrCreateIdentity('alice');
+  const bob = await loadOrCreateIdentity('bob');
+  return { alice, bob };
+}
+
+async function openRoom(roomId: string, epoch = 1) {
+  const alice = await loadOrCreateIdentity('alice');
+  const bob = await loadOrCreateIdentity('bob');
+  await loadOrCreateIdentity('alice');
+  const created = await createEpoch(roomId, epoch, [alice.bundle, bob.bundle]);
+  const aliceWrap = created.wraps.find((w) => w.deviceId === alice.deviceId);
+  const bobWrap = created.wraps.find((w) => w.deviceId === bob.deviceId);
+  assert.ok(aliceWrap && bobWrap);
+  await loadOrCreateIdentity('alice');
+  await acceptWrap(roomId, epoch, aliceWrap.wrap, alice.bundle, [alice.bundle, bob.bundle]);
+  await loadOrCreateIdentity('bob');
+  await acceptWrap(roomId, epoch, bobWrap.wrap, alice.bundle, [alice.bundle, bob.bundle]);
+  await loadOrCreateIdentity('alice');
+  return { alice, bob };
+}
+
+test('published bundles carry a verified identity signature', async () => {
+  const { alice } = await pair();
+  assert.equal(verifyPublicBundle(alice.bundle), true);
+  const broken = { ...alice.bundle, sig: alice.bundle.sig.slice(0, -2) + 'aa' };
+  assert.equal(verifyPublicBundle(broken), false);
+});
+
+test('round-trip uses a v2 packet and hides short plaintext length', async () => {
+  const room = `room-rt-${crypto.randomUUID()}`;
+  await openRoom(room);
+  const sealed = await encryptMessage(room, 'alice', 1, { t: 'text', body: 'hello commons' });
+  assert.equal(sealed.packet.length > 40, true);
+  const opened = await decryptMessage(room, 1, sealed.packet);
+  assert.equal(opened.payload.body, 'hello commons');
+  assert.equal(opened.hex, sealed.hex);
+});
+
+test('single-byte tamper of header, recipe, epoch, sequence, salt, or ciphertext fails', async () => {
+  const room = `room-tamper-${crypto.randomUUID()}`;
+  await openRoom(room);
+  const sealed = await encryptMessage(room, 'alice', 1, { body: 'tamper-me' });
+  const spots = [0, 2, 3, 52, 60, 68, 110, Math.max(140, Math.floor(unb64(sealed.packet).length / 2))];
+  for (const spot of spots) {
+    await assert.rejects(() => decryptMessage(room, 1, flipPacket(sealed.packet, spot)), Ec1Error);
+  }
+});
+
+test('replaying a valid packet is rejected the second time', async () => {
+  const room = `room-replay-${crypto.randomUUID()}`;
+  await openRoom(room);
+  const sealed = await encryptMessage(room, 'alice', 1, { body: 'once' });
+  assert.equal((await decryptMessage(room, 1, sealed.packet)).payload.body, 'once');
+  await assert.rejects(() => decryptMessage(room, 1, sealed.packet), (err: unknown) => err instanceof Ec1Error && err.code === 'replay');
+});
+
+test('out-of-order packets decrypt and a later replay fails', async () => {
+  const room = `room-ooo-${crypto.randomUUID()}`;
+  await openRoom(room);
+  const sealed: { packet: string }[] = [];
+  for (let i = 1; i <= 5; i++) sealed.push(await encryptMessage(room, 'alice', 1, { body: `m${i}` }));
+  const order = [4, 1, 3, 0, 2];
+  for (const idx of order) {
+    const opened = await decryptMessage(room, 1, sealed[idx].packet);
+    assert.equal(opened.payload.body, `m${idx + 1}`);
+  }
+  await assert.rejects(() => decryptMessage(room, 1, sealed[2].packet), Ec1Error);
+});
+
+test('ciphertext from room A cannot be opened in room B', async () => {
+  const a = `room-a-${crypto.randomUUID()}`;
+  const b = `room-b-${crypto.randomUUID()}`;
+  await openRoom(a);
+  await openRoom(b);
+  const sealed = await encryptMessage(a, 'alice', 1, { body: 'bound' });
+  await assert.rejects(() => decryptMessage(b, 1, sealed.packet), Ec1Error);
+});
+
+test('twenty concurrent encrypts keep unique sequences and nonces', async () => {
+  const room = `room-lock-${crypto.randomUUID()}`;
+  await openRoom(room);
+  const sealed = await Promise.all(Array.from({ length: 20 }, (_, i) => encryptMessage(room, 'alice', 1, { body: `c${i}` })));
+  const seqs = sealed.map((s) => s.seq).sort((a, b) => a - b);
+  assert.deepEqual(seqs, Array.from({ length: 20 }, (_, i) => i + 1));
+  const nonces = new Set(sealed.map((s) => s.packet.slice(0, 180)));
+  assert.equal(nonces.size, 20);
+  const rawNonces = sealed.map((s) => {
+    const bytes = unb64(s.packet);
+    return [...bytes.subarray(108, 132)].join(',');
+  });
+  assert.equal(new Set(rawNonces).size, 20);
+});
+
+test('malformed packets are rejected at the length boundary', async () => {
+  const room = `room-bad-${crypto.randomUUID()}`;
+  await openRoom(room);
+  await assert.rejects(() => decryptMessage(room, 1, ''), Ec1Error);
+  await assert.rejects(() => decryptMessage(room, 1, btoa('short')), Ec1Error);
+  await assert.rejects(() => decryptMessage(room, 1, btoa('x'.repeat(300000))), Ec1Error);
+  const sealed = await encryptMessage(room, 'alice', 1, { body: 'ok' });
+  const bytes = unb64(sealed.packet);
+  bytes[0] = 0;
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  await assert.rejects(() => decryptMessage(room, 1, btoa(s)), Ec1Error);
+});
+
+test('storage holds no plaintext identity secret after handshake and messaging', async () => {
+  const room = `room-store-${crypto.randomUUID()}`;
+  await openRoom(room);
+  const sealed = await encryptMessage(room, 'alice', 1, { body: 'secret-plain-marker' });
+  await decryptMessage(room, 1, sealed.packet);
+  const secret = engineIdentitySecret();
+  assert.ok(secret);
+  const vault = await inspectVault();
+  assert.equal(vaultContains(vault.blobs, secret), false);
+  assert.equal(vault.blobs.some((b) => b.includes('secret-plain-marker')), false);
+  if (typeof localStorage !== 'undefined') {
+    for (let i = 0; i < localStorage.length; i++) {
+      const value = localStorage.getItem(localStorage.key(i) || '') || '';
+      assert.equal(value.includes('secret-plain-marker'), false);
+    }
+  }
+});
+
+test('legacy JSON envelopes are rejected instead of downgraded', async () => {
+  const room = `room-legacy-${crypto.randomUUID()}`;
+  await openRoom(room);
+  await assert.rejects(() => decryptMessage(room, 1, '{"v":1,"salt":"aa","ct":"bb"}'), (err: unknown) => err instanceof Ec1Error && err.code === 'version');
+});
+
+test('bundle type stays on the public surface', async () => {
+  const ident = await loadOrCreateIdentity('carol');
+  const bundle: PublicBundle = ident.bundle;
+  assert.equal(bundle.v, 2);
+});

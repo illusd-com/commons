@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { isSealedDraft, openLocal, peerSignJwk, safetyNumber, sealLocal, type PublicBundle } from '@/lib/ec1';
+import { isSealedDraft, openLocal, safetyNumber, sealLocal, type PublicBundle } from '@/lib/ec1';
 import { api } from './api';
 import { useLocale } from './useCommons';
 
@@ -27,7 +27,7 @@ export function Inspector(props: {
   members: Member[];
   myJwk: PublicBundle | null;
   ec1: boolean;
-  ec1Secret: Uint8Array | null;
+  sessionReady: boolean;
   slow: number;
   readReceipts: boolean | null;
   onRead: (value: boolean | null) => void;
@@ -64,7 +64,7 @@ export function Inspector(props: {
     if (props.tab === 'members' && props.communityId) {
       void api<{ membership: { nickname: string | null } | null }>(`/api/v1/communities/${props.communityId}`).then((d) => setNick(d.membership?.nickname || '')).catch(() => undefined);
     }
-  }, [props.tab, props.roomId, props.communityId, props.me, props.ec1, props.ec1Secret]);
+  }, [props.tab, props.roomId, props.communityId, props.me, props.ec1, props.sessionReady]);
 
   useEffect(() => {
     const chosen = peers.find((p) => p.deviceId === peer);
@@ -72,12 +72,12 @@ export function Inspector(props: {
       setSafety(null);
       return;
     }
-    void safetyNumber(props.myJwk, chosen.publicJwk, peerSignJwk(props.myJwk), peerSignJwk(chosen.publicJwk)).then(setSafety);
+    void safetyNumber(props.myJwk, chosen.publicJwk).then(setSafety).catch(() => setSafety(null));
   }, [props.myJwk, peer, peers]);
 
   async function reloadNotes() {
     const rows = (await api<{ notes: Note[] }>(`/api/v1/rooms/${props.roomId}/notes`)).notes;
-    if (!props.ec1 || !props.ec1Secret) {
+    if (!props.ec1 || !props.sessionReady) {
       setNotes(rows);
       return;
     }
@@ -86,8 +86,8 @@ export function Inspector(props: {
       try {
         opened.push({
           ...note,
-          title: isSealedDraft(note.title) ? await openLocal(props.ec1Secret, `note-title|${props.roomId}|${note.id}`, note.title) : note.title,
-          body: isSealedDraft(note.body) ? await openLocal(props.ec1Secret, `note-body|${props.roomId}|${note.id}`, note.body) : note.body,
+          title: isSealedDraft(note.title) ? await openLocal(props.roomId, `note-title|${props.roomId}|${note.id}`, note.title) : note.title,
+          body: isSealedDraft(note.body) ? await openLocal(props.roomId, `note-body|${props.roomId}|${note.id}`, note.body) : note.body,
         });
       } catch {
         opened.push({ ...note, title: '', body: '' });
@@ -97,10 +97,10 @@ export function Inspector(props: {
   }
 
   async function sealNote(noteId: string, title: string, body: string) {
-    if (!props.ec1 || !props.ec1Secret) return { title, body };
+    if (!props.ec1 || !props.sessionReady) return { title, body };
     return {
-      title: title ? await sealLocal(props.ec1Secret, `note-title|${props.roomId}|${noteId}`, title) : '',
-      body: body ? await sealLocal(props.ec1Secret, `note-body|${props.roomId}|${noteId}`, body) : '',
+      title: title ? await sealLocal(props.roomId, `note-title|${props.roomId}|${noteId}`, title) : '',
+      body: body ? await sealLocal(props.roomId, `note-body|${props.roomId}|${noteId}`, body) : '',
     };
   }
 
