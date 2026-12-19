@@ -1,25 +1,50 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Ec1LangError, parseEc1, runEc1 } from './ec1-lang';
+import { Ec1LangError, parseEc1, runEc1Module } from './ec1-lang';
+import { EC1_PROGRAMS } from './ec1-programs';
+import { execEc1 } from './ec1-runtime';
 
-test('hello.ec1 encrypts and opens through the strict language', async () => {
-  const source = readFileSync(new URL('../examples/hello.ec1', import.meta.url), 'utf8');
-  const out = await runEc1(source);
-  assert.equal(out[4], 'hello commons');
-  assert.equal(out[6], 'typing');
-  assert.equal(out[8], '6869');
+test('hard syntax rejects the old easy dialect and lowercase keywords', () => {
+  assert.throws(() => parseEc1('identity alice'), Ec1LangError);
+  assert.throws(() => parseEc1('ec1/v2 module seal-message edition 2'), Ec1LangError);
+  assert.throws(() => parseEc1('EC1/V2 MODULE SEAL-MESSAGE EDITION 2\nBEGIN\nSEAL-MESSAGE\nEND'), Ec1LangError);
+  parseEc1(EC1_PROGRAMS['seal-message']);
 });
 
-test('unknown statements and forbidden words are rejected before execution', () => {
-  assert.throws(() => parseEc1('eval room-1'), Ec1LangError);
-  assert.throws(() => parseEc1('identity alice\nxor room-1'), Ec1LangError);
-  assert.throws(() => parseEc1('identity alice\nencrypt room-1 epoch 1 text "hi"'), Ec1LangError);
-  assert.throws(() => parseEc1('identity Alice'), Ec1LangError);
-  assert.throws(() => parseEc1(''), Ec1LangError);
+test('encryption system modules seal and open a message', async () => {
+  const alice = await execEc1('declare-identity', { actor: 'alice' });
+  const bob = await execEc1('declare-identity', { actor: 'bob' });
+  assert.ok(alice.bundle && bob.bundle);
+  const room = `lang-${crypto.randomUUID()}`;
+  const established = await execEc1('establish-epoch', { room, epoch: 1, members: [alice.bundle, bob.bundle] });
+  const wrap = established.wraps?.find((item) => item.deviceId === alice.deviceId);
+  assert.ok(wrap);
+  await execEc1('declare-identity', { actor: 'alice' });
+  await execEc1('accept-epoch', { room, epoch: 1, wrap: wrap.wrap, wrapper: alice.bundle, members: [alice.bundle, bob.bundle] });
+  const sealed = await execEc1('seal-message', { room, epoch: 1, actor: 'alice', plain: 'hello commons', payload: { t: 'text', body: 'hello commons' } });
+  assert.ok(sealed.packet);
+  const opened = await execEc1('open-message', { room, epoch: 1, packet: sealed.packet });
+  assert.equal(opened.plain, 'hello commons');
 });
 
-test('encrypt before open is rejected', async () => {
-  await assert.rejects(() => runEc1('identity alice\nencrypt room-1 epoch 1 as alice text "hi"'), Ec1LangError);
+test('hello module opens what it sealed after the room exists', async () => {
+  const source = `EC1/V2 MODULE HELLO EDITION 2
+INPUT @actor USER-ID
+INPUT #room ROOM-ID
+INPUT %epoch EPOCH-NO
+INPUT $plain UTF8-TEXT
+BEGIN
+  DECLARE-IDENTITY @actor ;
+  SEAL-MESSAGE #room %epoch @actor $plain ;
+  OPEN-MESSAGE #room %epoch $packet ;
+  EMIT $plain ;
+END
+`;
+  const alice = await execEc1('declare-identity', { actor: 'alice2' });
+  const room = `hello-${crypto.randomUUID()}`;
+  const established = await execEc1('establish-epoch', { room, epoch: 1, members: [alice.bundle!] });
+  await execEc1('accept-epoch', { room, epoch: 1, wrap: established.wraps![0].wrap, wrapper: alice.bundle!, members: [alice.bundle!] });
+  const opened = await runEc1Module(source, { actor: 'alice2', room, epoch: 1, plain: 'from-lang' });
+  assert.equal(opened.plain, 'from-lang');
 });

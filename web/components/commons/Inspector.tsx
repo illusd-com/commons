@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { isSealedDraft, openLocal, safetyNumber, sealLocal, type PublicBundle } from '@/lib/ec1';
+import { isSealedDraft, safetyNumber, type PublicBundle } from '@/lib/ec1';
+import { execEc1 } from '@/lib/ec1-runtime';
 import { api } from './api';
 import { useLocale } from './useCommons';
 
@@ -86,8 +87,8 @@ export function Inspector(props: {
       try {
         opened.push({
           ...note,
-          title: isSealedDraft(note.title) ? await openLocal(props.roomId, `note-title|${props.roomId}|${note.id}`, note.title) : note.title,
-          body: isSealedDraft(note.body) ? await openLocal(props.roomId, `note-body|${props.roomId}|${note.id}`, note.body) : note.body,
+          title: isSealedDraft(note.title) ? (await execEc1('open-local', { room: props.roomId, aad: `note-title|${props.roomId}|${note.id}`, packet: note.title })).plain || '' : note.title,
+          body: isSealedDraft(note.body) ? (await execEc1('open-local', { room: props.roomId, aad: `note-body|${props.roomId}|${note.id}`, packet: note.body })).plain || '' : note.body,
         });
       } catch {
         opened.push({ ...note, title: '', body: '' });
@@ -99,8 +100,8 @@ export function Inspector(props: {
   async function sealNote(noteId: string, title: string, body: string) {
     if (!props.ec1 || !props.sessionReady) return { title, body };
     return {
-      title: title ? await sealLocal(props.roomId, `note-title|${props.roomId}|${noteId}`, title) : '',
-      body: body ? await sealLocal(props.roomId, `note-body|${props.roomId}|${noteId}`, body) : '',
+      title: title ? (await execEc1('seal-local', { room: props.roomId, aad: `note-title|${props.roomId}|${noteId}`, plain: title })).packet || '' : '',
+      body: body ? (await execEc1('seal-local', { room: props.roomId, aad: `note-body|${props.roomId}|${noteId}`, plain: body })).packet || '' : '',
     };
   }
 
