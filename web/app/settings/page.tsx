@@ -48,7 +48,7 @@ export default function Settings() {
         </div>
         <div className="row">
           <a className="btn" href="/verify">{t('settings.verify')}</a>
-          <a className="btn" href="/official">{t('oa.directory')}</a>
+          <a className="btn" href="/discover?people=official">{t('oa.directory')}</a>
         </div>
         <h2>{t('settings.privacy')}</h2>
         <label className="field">{t('settings.whoCanAdd')}

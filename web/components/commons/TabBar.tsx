@@ -107,11 +107,12 @@ export function TabBar({
         el.style.width = `${width}px`;
         el.style.transform = `translateX(${6 + x * slot}px) scale(${stretch}, ${squash})`;
       }
-      frame = requestAnimationFrame(tick);
+      const settled = springing && Math.abs(s.x - target.current) < 0.001 && Math.abs(s.v) < 0.001;
+      if (!settled || drag.current) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [labels.length]);
+  }, [labels.length, progress]);
 
   function rubber(x: number) {
     const max = labels.length - 1;
@@ -166,7 +167,7 @@ export function TabBar({
       >
         <div className="tabbar-fallback" data-glass-fallback />
         <div data-glass-host style={{ position: 'absolute', inset: 0, borderRadius: 999 }}>
-          <GlassLayer material="clear" blur={14} tint={0.55} swell={false} pull={false} live />
+          <GlassLayer material="clear" blur={14} tint={0.55} swell={false} pull={false} live={false} />
         </div>
         <div className="pill" ref={pill} />
         <div className="tabs" role="tablist" aria-label="Primary">

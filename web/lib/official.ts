@@ -42,6 +42,12 @@ export async function assertHandleFree(db: Client, realm: string, identityId: st
   const norm = handle.trim().toLowerCase();
   if (!HANDLE.test(norm)) throw new HttpError(400, 'invalid');
   if (isLookalikeHandle(norm) && GENESIS_OWNER[norm] !== identityId) throw new HttpError(409, 'reserved');
+  const reserved = await one<{ id: string }>(
+    db,
+    `SELECT i.id FROM identities i JOIN profiles p ON p.identity_id = i.id WHERE p.realm = ? AND lower(p.handle) = ? AND (i.genesis = 1 OR p.genesis = 1)`,
+    [realm, norm],
+  );
+  if (reserved && reserved.id !== identityId) throw new HttpError(409, 'reserved');
   const prof = await one<{ identity_id: string }>(db, `SELECT identity_id FROM profiles WHERE realm = ? AND lower(handle) = ?`, [realm, norm]);
   if (prof && prof.identity_id !== identityId) throw new HttpError(409, 'taken');
   const oa = await one<{ owner_id: string }>(db, `SELECT owner_id FROM official_accounts WHERE realm = ? AND lower(handle) = ?`, [realm, norm]);
@@ -49,7 +55,16 @@ export async function assertHandleFree(db: Client, realm: string, identityId: st
 }
 
 async function accountByHandle(db: Client, realm: string, handle: string): Promise<Row | null> {
-  return one<Row>(db, `SELECT * FROM official_accounts WHERE realm = ? AND lower(handle) = ?`, [realm, handle.trim().toLowerCase()]);
+  const norm = handle.trim().toLowerCase();
+  const byProfile = await one<Row>(
+    db,
+    `SELECT a.* FROM official_accounts a
+     JOIN profiles p ON p.realm = a.realm AND p.identity_id = a.owner_id
+     WHERE a.realm = ? AND lower(p.handle) = ? AND a.status != 'deleted'`,
+    [realm, norm],
+  );
+  if (byProfile) return byProfile;
+  return one<Row>(db, `SELECT * FROM official_accounts WHERE realm = ? AND lower(handle) = ?`, [realm, norm]);
 }
 
 async function isStaff(db: Client, realm: string, accountId: string, identityId: string): Promise<boolean> {
@@ -62,47 +77,65 @@ async function isSubscriber(db: Client, realm: string, accountId: string, identi
   return !!row;
 }
 
-async function frozen(db: Client, realm: string, accountId: string): Promise<boolean> {
-  const row = await one(db, `SELECT 1 AS x FROM verifications WHERE realm = ? AND account_id = ? AND status = 'frozen'`, [realm, accountId]);
-  return !!row;
-}
-
-async function menuOf(db: Client, realm: string, accountId: string) {
-  const row = await one<{ buttons_json: string }>(db, `SELECT buttons_json FROM official_menus WHERE realm = ? AND account_id = ?`, [realm, accountId]);
-  if (!row) return DEFAULT_MENU;
-  try {
-    const parsed = JSON.parse(row.buttons_json) as { id: string; action: string; label: string; url?: string }[];
-    return Array.isArray(parsed) && parsed.length ? parsed : DEFAULT_MENU;
-  } catch {
-    return DEFAULT_MENU;
-  }
-}
-
 async function present(db: Client, realm: string, row: Row) {
-  const id = s(row.id);
-  const badge = resolveBadge({
-    genesis: n(row.genesis) === 1,
-    founder: n(row.founder) === 1,
-    status: s(row.status),
-    badge: row.badge ? s(row.badge) : null,
-    frozen: await frozen(db, realm, id),
+  const [card] = await presentMany(db, realm, [row]);
+  return card;
+}
+
+async function presentMany(db: Client, realm: string, rows: Row[]) {
+  if (!rows.length) return [];
+  const ids = rows.map((row) => s(row.id));
+  const owners = rows.map((row) => s(row.owner_id));
+  const marks = ids.map(() => '?').join(',');
+  const ownerMarks = owners.map(() => '?').join(',');
+  const [frozenRows, subRows, menuRows, profiles] = await Promise.all([
+    q<{ account_id: string }>(db, `SELECT account_id FROM verifications WHERE realm = ? AND status = 'frozen' AND account_id IN (${marks})`, [realm, ...ids]),
+    q<{ account_id: string; n: number }>(db, `SELECT account_id, COUNT(*) AS n FROM official_subscribers WHERE realm = ? AND account_id IN (${marks}) GROUP BY account_id`, [realm, ...ids]),
+    q<{ account_id: string; buttons_json: string }>(db, `SELECT account_id, buttons_json FROM official_menus WHERE realm = ? AND account_id IN (${marks})`, [realm, ...ids]),
+    q<Row>(db, `SELECT identity_id, handle, display_name, bio, genesis, founder, fingerprint, badge FROM profiles WHERE realm = ? AND identity_id IN (${ownerMarks})`, [realm, ...owners]),
+  ]);
+  const frozenIds = new Set(frozenRows.map((row) => s(row.account_id)));
+  const subs = new Map(subRows.map((row) => [s(row.account_id), n(row.n)]));
+  const menus = new Map(menuRows.map((row) => [s(row.account_id), row.buttons_json]));
+  const byOwner = new Map(profiles.map((row) => [s(row.identity_id), row]));
+  return rows.map((row) => {
+    const id = s(row.id);
+    const profile = byOwner.get(s(row.owner_id));
+    const genesis = n(row.genesis) === 1 || n(profile?.genesis) === 1;
+    const badge = resolveBadge({
+      genesis,
+      founder: n(row.founder) === 1 || n(profile?.founder) === 1,
+      status: s(row.status),
+      badge: row.badge ? s(row.badge) : profile?.badge ? s(profile.badge) : null,
+      frozen: frozenIds.has(id),
+    });
+    let menu = DEFAULT_MENU;
+    const raw = menus.get(id);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { id: string; action: string; label: string; url?: string }[];
+        if (Array.isArray(parsed) && parsed.length) menu = parsed;
+      } catch {
+        /* default menu */
+      }
+    }
+    return {
+      id,
+      identityId: s(row.owner_id),
+      handle: profile?.handle ? s(profile.handle) : s(row.handle),
+      name: profile?.display_name ? s(profile.display_name) : s(row.display_name),
+      bio: profile?.bio ? s(profile.bio) : row.bio ? s(row.bio) : '',
+      website: row.website ? s(row.website) : null,
+      encryptionMode: s(row.encryption_mode) === 'ec1' ? 'ec1' : 'team',
+      badge: badge.badge,
+      founder: badge.founder,
+      genesis,
+      circuit: s(row.status) === 'circuit',
+      fingerprint: profile?.fingerprint ? s(profile.fingerprint) : s(row.fingerprint),
+      subscribers: subs.get(id) ?? 0,
+      menu,
+    };
   });
-  const subs = await one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM official_subscribers WHERE realm = ? AND account_id = ?`, [realm, id]);
-  return {
-    id,
-    handle: s(row.handle),
-    name: s(row.display_name),
-    bio: row.bio ? s(row.bio) : '',
-    website: row.website ? s(row.website) : null,
-    encryptionMode: s(row.encryption_mode) === 'ec1' ? 'ec1' : 'team',
-    badge: badge.badge,
-    founder: badge.founder,
-    genesis: n(row.genesis) === 1,
-    circuit: s(row.status) === 'circuit',
-    fingerprint: s(row.fingerprint),
-    subscribers: n(subs?.n),
-    menu: await menuOf(db, realm, id),
-  };
 }
 
 export async function officialForRoom(db: Client, realm: string, dmKey: string | null) {
@@ -110,6 +143,15 @@ export async function officialForRoom(db: Client, realm: string, dmKey: string |
   const accountId = dmKey.split(':')[1] || '';
   const row = accountId ? await one<Row>(db, `SELECT * FROM official_accounts WHERE realm = ? AND id = ?`, [realm, accountId]) : null;
   return row ? present(db, realm, row) : null;
+}
+
+export async function officialCardsForRooms(db: Client, realm: string, dmKeys: (string | null)[]) {
+  const ids = [...new Set(dmKeys.filter((key): key is string => !!key?.startsWith('oa:')).map((key) => key.split(':')[1] || '').filter(Boolean))];
+  if (!ids.length) return new Map<string, Awaited<ReturnType<typeof present>>>();
+  const marks = ids.map(() => '?').join(',');
+  const rows = await q<Row>(db, `SELECT * FROM official_accounts WHERE realm = ? AND id IN (${marks})`, [realm, ...ids]);
+  const cards = await presentMany(db, realm, rows);
+  return new Map(cards.map((card) => [card.id, card]));
 }
 
 async function requireAccount(bag: Gate, handle: string): Promise<Row> {
@@ -120,21 +162,26 @@ async function requireAccount(bag: Gate, handle: string): Promise<Row> {
 
 export async function listOfficial(bag: Gate) {
   const rows = await q<Row>(bag.db, `SELECT * FROM official_accounts WHERE realm = ? AND status != 'deleted' ORDER BY genesis DESC, display_name`, [bag.actor.realm]);
-  const accounts = [];
-  for (const row of rows) accounts.push(await present(bag.db, bag.actor.realm, row));
-  return { accounts };
+  return { accounts: await presentMany(bag.db, bag.actor.realm, rows) };
 }
 
 export async function getOfficial(bag: Gate, handle: string) {
   const row = await requireAccount(bag, handle);
   const account = await present(bag.db, bag.actor.realm, row);
-  const mine = await isStaff(bag.db, bag.actor.realm, account.id, bag.actor.identityId);
-  const subscribed = await isSubscriber(bag.db, bag.actor.realm, account.id, bag.actor.identityId);
-  const posts = await q<Row>(
-    bag.db,
-    `SELECT id, body, created_at FROM official_posts WHERE realm = ? AND account_id = ? AND kind = 'post' ORDER BY created_at DESC LIMIT 40`,
-    [bag.actor.realm, account.id],
-  );
+  const [mine, subscribed, posts, mute] = await Promise.all([
+    isStaff(bag.db, bag.actor.realm, account.id, bag.actor.identityId),
+    isSubscriber(bag.db, bag.actor.realm, account.id, bag.actor.identityId),
+    q<Row>(
+      bag.db,
+      `SELECT id, body, created_at FROM official_posts WHERE realm = ? AND account_id = ? AND kind = 'post' ORDER BY created_at DESC LIMIT 40`,
+      [bag.actor.realm, account.id],
+    ),
+    one<{ muted: number }>(bag.db, `SELECT muted FROM official_subscribers WHERE realm = ? AND account_id = ? AND identity_id = ?`, [
+      bag.actor.realm,
+      account.id,
+      bag.actor.identityId,
+    ]),
+  ]);
   const broadcasts = mine || subscribed
     ? await q<Row>(
         bag.db,
@@ -145,11 +192,6 @@ export async function getOfficial(bag: Gate, handle: string) {
         [bag.actor.realm, account.id, mine ? 1 : 0, bag.actor.identityId],
       )
     : [];
-  const mute = await one<{ muted: number }>(bag.db, `SELECT muted FROM official_subscribers WHERE realm = ? AND account_id = ? AND identity_id = ?`, [
-    bag.actor.realm,
-    account.id,
-    bag.actor.identityId,
-  ]);
   return {
     account,
     mine,
@@ -161,44 +203,43 @@ export async function getOfficial(bag: Gate, handle: string) {
 }
 
 export async function createOfficial(bag: Gate, body: Record<string, unknown>) {
-  const handle = typeof body.handle === 'string' ? body.handle.trim().toLowerCase() : '';
-  const name = typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 40) : '';
-  if (!name) throw new HttpError(400, 'invalid');
+  const prof = await one<Row>(bag.db, `SELECT * FROM profiles WHERE realm = ? AND identity_id = ?`, [bag.actor.realm, bag.actor.identityId]);
+  if (!prof?.handle) throw new HttpError(400, 'invalid');
+  const handle = s(prof.handle).toLowerCase();
+  if (typeof body.handle === 'string' && body.handle.trim() && body.handle.trim().toLowerCase() !== handle) throw new HttpError(400, 'invalid');
   await assertHandleFree(bag.db, bag.actor.realm, bag.actor.identityId, handle);
   const owned = await one(bag.db, `SELECT 1 AS x FROM official_accounts WHERE realm = ? AND owner_id = ?`, [bag.actor.realm, bag.actor.identityId]);
   if (owned) throw new HttpError(409, 'taken');
+  const name = typeof body.displayName === 'string' && body.displayName.trim() ? body.displayName.trim().slice(0, 40) : s(prof.display_name);
+  if (!name) throw new HttpError(400, 'invalid');
   const mode = body.encryptionMode === 'ec1' ? 'ec1' : 'team';
   const website = typeof body.website === 'string' && body.website ? body.website.slice(0, 200) : null;
   if (website && !isPublicHttpUrl(website)) throw new HttpError(400, 'invalid');
   const id = crypto.randomUUID();
+  const fingerprint = await fingerprintOf(`${bag.actor.realm}:${bag.actor.identityId}`);
   const approved = await one<Row>(
     bag.db,
     `SELECT badge, team_type, id FROM verifications WHERE realm = ? AND identity_id = ? AND status = 'approved' ORDER BY updated_at DESC LIMIT 1`,
     [bag.actor.realm, bag.actor.identityId],
   );
+  const bio = typeof body.bio === 'string' ? body.bio.slice(0, 160) : prof.bio ? s(prof.bio) : '';
   await run(
     bag.db,
     `INSERT INTO official_accounts (realm, id, owner_id, handle, display_name, bio, website, encryption_mode, badge, founder, genesis, status, fingerprint, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'active', ?, ?)`,
-    [
-      bag.actor.realm,
-      id,
-      bag.actor.identityId,
-      handle,
-      name,
-      typeof body.bio === 'string' ? body.bio.slice(0, 160) : '',
-      website,
-      mode,
-      approved?.badge ? s(approved.badge) : null,
-      await fingerprintOf(`${bag.actor.realm}:${id}`),
-      bag.now,
-    ],
+    [bag.actor.realm, id, bag.actor.identityId, handle, name, bio, website, mode, approved?.badge ? s(approved.badge) : null, fingerprint, bag.now],
   );
   await run(bag.db, `INSERT INTO official_admins (realm, account_id, identity_id, role, created_at) VALUES (?, ?, ?, 'owner', ?)`, [
     bag.actor.realm,
     id,
     bag.actor.identityId,
     bag.now,
+  ]);
+  await run(bag.db, `UPDATE profiles SET official = 1, badge = ?, fingerprint = ? WHERE realm = ? AND identity_id = ?`, [
+    approved?.badge ? s(approved.badge) : null,
+    fingerprint,
+    bag.actor.realm,
+    bag.actor.identityId,
   ]);
   if (approved) await run(bag.db, `UPDATE verifications SET account_id = ? WHERE realm = ? AND id = ?`, [id, bag.actor.realm, s(approved.id)]);
   return { id, handle };
@@ -216,12 +257,18 @@ export async function patchOfficial(bag: Gate, handle: string, body: Record<stri
       s(row.id),
     ]);
   }
-  if (name) await run(bag.db, `UPDATE official_accounts SET display_name = ? WHERE realm = ? AND id = ?`, [name, bag.actor.realm, s(row.id)]);
-  if (typeof body.bio === 'string') await run(bag.db, `UPDATE official_accounts SET bio = ? WHERE realm = ? AND id = ?`, [body.bio.slice(0, 160), bag.actor.realm, s(row.id)]);
+  if (name) {
+    await run(bag.db, `UPDATE official_accounts SET display_name = ? WHERE realm = ? AND id = ?`, [name, bag.actor.realm, s(row.id)]);
+    await run(bag.db, `UPDATE profiles SET display_name = ? WHERE realm = ? AND identity_id = ?`, [name, bag.actor.realm, s(row.owner_id)]);
+  }
+  if (typeof body.bio === 'string') {
+    await run(bag.db, `UPDATE official_accounts SET bio = ? WHERE realm = ? AND id = ?`, [body.bio.slice(0, 160), bag.actor.realm, s(row.id)]);
+    await run(bag.db, `UPDATE profiles SET bio = ? WHERE realm = ? AND identity_id = ?`, [body.bio.slice(0, 160), bag.actor.realm, s(row.owner_id)]);
+  }
   if (body.encryptionMode === 'team' || body.encryptionMode === 'ec1') {
     await run(bag.db, `UPDATE official_accounts SET encryption_mode = ? WHERE realm = ? AND id = ?`, [body.encryptionMode, bag.actor.realm, s(row.id)]);
   }
-  return getOfficial(bag, handle);
+  return getOfficial(bag, s(row.handle) || handle);
 }
 
 export async function setFollow(bag: Gate, handle: string, on: boolean) {
@@ -643,6 +690,7 @@ export async function reviewVerification(bag: Gate, body: Record<string, unknown
       : await one<{ id: string }>(bag.db, `SELECT id FROM official_accounts WHERE realm = ? AND owner_id = ?`, [bag.actor.realm, s(row.identity_id)]);
     if (account) {
       await run(bag.db, `UPDATE official_accounts SET badge = ?, status = 'active' WHERE realm = ? AND id = ? AND genesis = 0`, [badge, bag.actor.realm, account.id]);
+      await run(bag.db, `UPDATE profiles SET official = 1, badge = ? WHERE realm = ? AND identity_id = ? AND genesis = 0`, [badge, bag.actor.realm, s(row.identity_id)]);
       await run(bag.db, `UPDATE verifications SET account_id = ? WHERE realm = ? AND id = ?`, [account.id, bag.actor.realm, id]);
     }
   } else throw new HttpError(400, 'invalid');

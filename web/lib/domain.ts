@@ -6,7 +6,7 @@ import { createMediaStore, assertUpload, makeThumb, normalizeImage, sniff, type 
 import { isRtcKind, payloadText, presencePeers, readPayload, RTC_STALE_MS, visibleSignals, type SignalRow } from './rtc';
 import { containsLink, isPublicHttpUrl, maskText, mentionsOf, messageLimits, precheckText, rateLimit, sanitizePreview } from './safety';
 import { normalizeLocale, t as tr } from './i18n';
-import { assertHandleFree, officialForRoom } from './official';
+import { assertHandleFree, getOfficial, officialCardsForRooms, officialForRoom } from './official';
 import { HttpError, type Actor, type Env, type Realm } from './types';
 
 export type Bag = {
@@ -71,6 +71,11 @@ export function publicProfile(row: Row, viewer: string | null) {
     coverMediaId: row.cover_media_id ? s(row.cover_media_id) : null,
     locale: s(row.locale),
     lastSeenAt: showSeen || viewer === s(row.identity_id) ? (row.last_seen_at ? n(row.last_seen_at) : null) : null,
+    genesis: n(row.genesis) === 1,
+    founder: n(row.founder) === 1,
+    official: n(row.official) === 1,
+    badge: row.badge ? s(row.badge) : n(row.genesis) === 1 ? 'genesis' : null,
+    fingerprint: row.fingerprint ? s(row.fingerprint) : null,
   };
 }
 
@@ -319,6 +324,11 @@ export async function getMe(bag: Bag) {
           findById: n(prof.find_by_id) === 1,
           findByQr: n(prof.find_by_qr) === 1,
           findByLink: n(prof.find_by_link) === 1,
+          official: n(prof.official) === 1,
+          genesis: n(prof.genesis) === 1,
+          founder: n(prof.founder) === 1,
+          fingerprint: prof.fingerprint ? s(prof.fingerprint) : null,
+          badge: prof.badge ? s(prof.badge) : n(prof.genesis) === 1 ? 'genesis' : null,
         }
       : null,
   };
@@ -340,6 +350,7 @@ export async function patchMe(bag: Bag, body: Row) {
   }
   if (typeof body.handle === 'string') {
     const handle = body.handle.trim().toLowerCase();
+    if (n(prof.genesis) === 1 && handle !== s(prof.handle).toLowerCase()) throw new HttpError(403, 'forbidden');
     await assertHandleFree(bag.db, realm, bag.actor.identityId, handle);
     set('handle', handle);
   }
@@ -375,6 +386,18 @@ export async function patchMe(bag: Bag, body: Row) {
   if (!sets.length) return getMe(bag);
   args.push(realm, bag.actor.identityId);
   await run(bag.db, `UPDATE profiles SET ${sets.join(', ')} WHERE realm = ? AND identity_id = ?`, args);
+  if (typeof body.handle === 'string' || typeof body.displayName === 'string' || typeof body.bio === 'string') {
+    const next = await profile(bag.db, realm, bag.actor.identityId);
+    if (next?.handle) {
+      await run(bag.db, `UPDATE official_accounts SET handle = ?, display_name = ?, bio = ? WHERE realm = ? AND owner_id = ?`, [
+        s(next.handle),
+        s(next.display_name),
+        next.bio ? s(next.bio) : '',
+        realm,
+        bag.actor.identityId,
+      ]);
+    }
+  }
   return getMe(bag);
 }
 
@@ -493,6 +516,31 @@ export async function lookupHandle(bag: Bag, handle: string) {
   if (s(row.identity_id) !== bag.actor.identityId && !(await canBeFound(bag, row, 'id'))) throw new HttpError(404, 'notFound');
   if (await blocked(bag.db, bag.actor.realm, bag.actor.identityId, s(row.identity_id))) throw new HttpError(404, 'notFound');
   return { profile: publicProfile(row, bag.actor.identityId) };
+}
+
+export async function viewProfile(bag: Bag, handle: string) {
+  const norm = handle.trim().toLowerCase().replace(/^@+/, '');
+  let row = await one<Row>(bag.db, `SELECT * FROM profiles WHERE realm = ? AND lower(handle) = ?`, [bag.actor.realm, norm]);
+  if (!row) {
+    const official = await one<Row>(bag.db, `SELECT owner_id, handle FROM official_accounts WHERE realm = ? AND lower(handle) = ? AND status != 'deleted'`, [
+      bag.actor.realm,
+      norm,
+    ]);
+    if (official) row = await profile(bag.db, bag.actor.realm, s(official.owner_id));
+  }
+  if (!row) throw new HttpError(404, 'notFound');
+  if (s(row.identity_id) !== bag.actor.identityId && n(row.genesis) !== 1 && n(row.official) !== 1 && !(await canBeFound(bag, row, 'id'))) {
+    throw new HttpError(404, 'notFound');
+  }
+  if (await blocked(bag.db, bag.actor.realm, bag.actor.identityId, s(row.identity_id))) throw new HttpError(404, 'notFound');
+  const profileJson = publicProfile(row, bag.actor.identityId);
+  if (n(row.official) !== 1 && n(row.genesis) !== 1) return { profile: profileJson, official: null };
+  const officialHandle = profileJson.handle || norm;
+  try {
+    return { profile: profileJson, official: await getOfficial({ db: bag.db, now: bag.now, actor: bag.actor }, officialHandle) };
+  } catch {
+    return { profile: profileJson, official: null };
+  }
 }
 
 export async function resolveInvite(bag: Bag, token: string) {
@@ -840,33 +888,68 @@ export async function listChats(bag: Bag) {
   );
   const locale = await viewerLocale(bag);
   const chats = [];
+  const roomIds = rooms.map((room) => s(room.id));
+  const marks = roomIds.map(() => '?').join(',');
+  const [lastRows, unreadRows, nickRows, officialCards] = roomIds.length
+    ? await Promise.all([
+        q<Row>(
+          bag.db,
+          `SELECT m.body, m.kind, m.sender_id, m.seq, m.created_at, m.state, m.room_id
+           FROM messages m
+           JOIN (
+             SELECT room_id, MAX(seq) AS seq FROM messages
+             WHERE realm = ? AND room_id IN (${marks}) AND state = 'ok' AND COALESCE(thread_only, 0) = 0 AND (expires_at IS NULL OR expires_at > ?)
+             GROUP BY room_id
+           ) latest ON latest.room_id = m.room_id AND latest.seq = m.seq
+           WHERE m.realm = ?`,
+          [realm, ...roomIds, bag.now, realm],
+        ),
+        q<{ room_id: string; n: number }>(
+          bag.db,
+          `SELECT m.room_id, COUNT(*) AS n
+           FROM messages m
+           JOIN (VALUES ${rooms.map(() => '(?, ?)').join(',')}) AS reads(room_id, last_read)
+             ON reads.room_id = m.room_id
+           WHERE m.realm = ? AND m.seq > reads.last_read AND m.state = 'ok' AND (m.sender_id IS NULL OR m.sender_id != ?)
+           GROUP BY m.room_id`,
+          [...rooms.flatMap((room) => [s(room.id), n(room.last_read_seq)]), realm, id],
+        ),
+        q<{ friend_id: string; nickname: string }>(bag.db, `SELECT friend_id, nickname FROM friend_nicknames WHERE realm = ? AND owner_id = ?`, [realm, id]),
+        officialCardsForRooms(
+          bag.db,
+          realm,
+          rooms.map((room) => (room.dm_key ? s(room.dm_key) : null)),
+        ),
+      ])
+    : [[], [], [], new Map()];
+  const lastByRoom = new Map(lastRows.map((row) => [s(row.room_id), row]));
+  const unreadByRoom = new Map(unreadRows.map((row) => [s(row.room_id), n(row.n)]));
+  const nickByFriend = new Map(nickRows.map((row) => [s(row.friend_id), s(row.nickname)]));
+  const peerIds = [
+    ...new Set(
+      rooms
+        .filter((room) => s(room.type) === 'dm' && room.dm_key && !s(room.dm_key).startsWith('oa:'))
+        .map((room) => s(room.dm_key).split('|').find((x) => x !== id) || '')
+        .filter(Boolean),
+    ),
+  ];
+  const peerRows = peerIds.length
+    ? await q<Row>(bag.db, `SELECT * FROM profiles WHERE realm = ? AND identity_id IN (${peerIds.map(() => '?').join(',')})`, [realm, ...peerIds])
+    : [];
+  const peerById = new Map(peerRows.map((row) => [s(row.identity_id), row]));
   for (const room of rooms) {
-    const last = await one<Row>(
-      bag.db,
-      `SELECT body, kind, sender_id, seq, created_at, state FROM messages WHERE realm = ? AND room_id = ? AND state = 'ok' AND COALESCE(thread_only, 0) = 0 AND (expires_at IS NULL OR expires_at > ?) ORDER BY seq DESC LIMIT 1`,
-      [realm, s(room.id), bag.now],
-    );
-    const read = n(room.last_read_seq);
-    const unreadRow = await one<{ n: number }>(
-      bag.db,
-      `SELECT COUNT(*) AS n FROM messages WHERE realm = ? AND room_id = ? AND seq > ? AND state = 'ok' AND (sender_id IS NULL OR sender_id != ?)`,
-      [realm, s(room.id), read, id],
-    );
+    const last = lastByRoom.get(s(room.id)) ?? null;
     let title = roomName(room.name ? s(room.name) : null, locale) || '';
     let peer: ReturnType<typeof publicProfile> | null = null;
-    const official = await officialForRoom(bag.db, realm, room.dm_key ? s(room.dm_key) : null);
+    const officialKey = room.dm_key ? s(room.dm_key) : '';
+    const official = officialKey.startsWith('oa:') ? officialCards.get(officialKey.split(':')[1] || '') ?? null : null;
     if (official) title = official.name;
     if (!official && s(room.type) === 'dm' && room.dm_key) {
       const other = s(room.dm_key).split('|').find((x) => x !== id) || '';
-      const p = other ? await profile(bag.db, realm, other) : null;
+      const p = other ? peerById.get(other) ?? null : null;
       if (p) {
         peer = publicProfile(p, id);
-        const nick = await one<{ nickname: string }>(bag.db, `SELECT nickname FROM friend_nicknames WHERE realm = ? AND owner_id = ? AND friend_id = ?`, [
-          realm,
-          id,
-          other,
-        ]);
-        title = nick ? s(nick.nickname) : s(p.display_name);
+        title = nickByFriend.get(other) || s(p.display_name);
       }
     }
     chats.push({
@@ -893,7 +976,7 @@ export async function listChats(bag: Bag) {
             senderId: last.sender_id ? s(last.sender_id) : null,
           }
         : null,
-      unread: n(unreadRow?.n),
+      unread: unreadByRoom.get(s(room.id)) ?? 0,
       lastMessageAt: room.last_message_at ? n(room.last_message_at) : n(room.created_at),
       official,
     });
@@ -1001,6 +1084,12 @@ export async function getRoom(bag: Bag, id: string) {
       slowModeSec: n(room.slow_mode_sec),
       ec1: n(room.ec1) === 1,
       ec1Epoch: n(room.ec1_epoch),
+      readReceipts: await one<{ read_receipts: number | null }>(bag.db, `SELECT read_receipts FROM room_members WHERE realm = ? AND room_id = ? AND identity_id = ?`, [
+        bag.actor.realm,
+        id,
+        bag.actor.identityId,
+      ]).then((row) => (row?.read_receipts == null ? null : n(row.read_receipts) === 1)),
+      official: await officialForRoom(bag.db, bag.actor.realm, room.dm_key ? s(room.dm_key) : null),
     },
     pinned: pinned.map((p) => s(p.id)),
     messages: messages.messages,
@@ -1851,7 +1940,7 @@ export async function rsvp(bag: Bag, eventId: string, status: string) {
   return listEvents(bag, s(event.community_id));
 }
 
-export async function discover(bag: Bag, query: string, category: string) {
+export async function discover(bag: Bag, query: string, category: string, peopleFilter = '') {
   const args: string[] = [bag.actor.realm];
   let sql = `SELECT c.*, (SELECT COUNT(*) FROM community_members m WHERE m.realm = c.realm AND m.community_id = c.id AND m.status = 'active') AS members
     FROM communities c WHERE c.realm = ? AND c.status = 'active' AND c.kind IN ('public','special')`;
@@ -1865,11 +1954,22 @@ export async function discover(bag: Bag, query: string, category: string) {
     args.push(like, like);
   }
   sql += ` ORDER BY members DESC, c.last_message_at DESC LIMIT 40`;
-  const rows = await q<Row>(bag.db, sql, args);
-  const people = await recommendations(bag);
+  const officialOnly = peopleFilter === 'official';
+  const [rows, people, officialRows] = await Promise.all([
+    q<Row>(bag.db, sql, args),
+    officialOnly ? Promise.resolve({ people: [] as ReturnType<typeof publicProfile>[] }) : recommendations(bag),
+    q<Row>(
+      bag.db,
+      `SELECT p.* FROM profiles p
+       WHERE p.realm = ? AND p.handle IS NOT NULL AND (p.official = 1 OR p.genesis = 1)
+       ORDER BY p.genesis DESC, p.display_name LIMIT 40`,
+      [bag.actor.realm],
+    ),
+  ]);
   return {
     communities: rows.map((r) => ({ ...communityJson(r), members: n(r.members) })),
     people: people.people,
+    official: officialRows.map((row) => publicProfile(row, bag.actor.identityId)),
     categories: ['life', 'language', 'tech', 'games', 'music', 'local'],
   };
 }
