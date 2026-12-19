@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createClient, type Client, type InArgs } from '@libsql/client';
 import { fingerprintOf, GENESIS } from './handles';
-import { SCHEMA } from './schema';
+import { POST_ALTER_INDEXES, SCHEMA } from './schema';
 import type { Env } from './types';
 
 export function openDatabase(env: Env): Client {
@@ -87,6 +87,10 @@ async function migrateSchema(db: Client): Promise<void> {
     if (!cols.has(column)) pendingAlters.push({ sql });
   }
   await execBatch(db, pendingAlters);
+  await execBatch(
+    db,
+    POST_ALTER_INDEXES.map((sql) => ({ sql })),
+  );
   await execBatch(db, [
     { sql: `INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('commons', 0)` },
     { sql: `INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('splinklez', 0)` },
