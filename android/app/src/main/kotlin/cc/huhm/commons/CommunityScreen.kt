@@ -95,7 +95,10 @@ fun Community(nav: NavHostController, id: String) {
         info?.optJSONArray("rooms")?.let { rooms ->
             for (i in 0 until rooms.length()) {
                 val room = rooms.getJSONObject(i)
-                Text(room.optString("name"), modifier = Modifier.clickable { nav.navigate("chat/${room.getString("id")}") }.padding(vertical = 6.dp), fontFamily = commonsSans())
+                Text(room.optString("name"), modifier = Modifier.clickable {
+                    val roomId = room.optString("id")
+                    if (roomId.isNotBlank()) nav.navigate("chat/$roomId")
+                }.padding(vertical = 6.dp), fontFamily = commonsSans())
             }
         }
         Section(context.tr("communities.announcements"))

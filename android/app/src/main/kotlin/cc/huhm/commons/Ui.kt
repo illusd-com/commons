@@ -85,13 +85,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 
 @Composable
@@ -126,20 +129,23 @@ fun CommonsNav(link: String?) {
 private fun Boot(nav: NavHostController, link: String?) {
     val context = LocalContext.current
     val api = context.commonsApp.api
+    val activity = context as? ComponentActivity
+    val homeModel: HomeViewModel? = if (activity != null) viewModel(viewModelStoreOwner = activity) else null
     val alpha = remember { Animatable(0f) }
     val shift = remember { Animatable(12f) }
     val ease = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
     LaunchedEffect(Unit) {
         val reduced = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        val splashMs = if (api.token.isNullOrBlank()) 640 else 220
         if (reduced) {
             alpha.snapTo(1f)
             shift.snapTo(0f)
         } else {
             launch {
-                alpha.animateTo(1f, tween(640, easing = ease))
+                alpha.animateTo(1f, tween(splashMs, easing = ease))
             }
             launch {
-                shift.animateTo(0f, tween(640, easing = ease))
+                shift.animateTo(0f, tween(splashMs, easing = ease))
             }
         }
         val dest = if (api.token.isNullOrBlank()) {
@@ -148,6 +154,7 @@ private fun Boot(nav: NavHostController, link: String?) {
             val meResult = runCatching { withContext(Dispatchers.IO) { api.get("/api/v1/me") } }
             val me = meResult.getOrNull()
             if (me != null) {
+                homeModel?.seedMe(me)
                 if (me.optBoolean("needsOnboarding")) "onboarding" else "home"
             } else {
                 val err = meResult.exceptionOrNull()
@@ -274,8 +281,21 @@ private fun Home(nav: NavHostController) {
     var handle by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var barProgress by remember { mutableStateOf<Float?>(null) }
+    var pagerScroll by remember { mutableStateOf<Job?>(null) }
+    var skipEmptyDiscover by remember { mutableStateOf(true) }
     val labels = listOf("tabs.chats", "tabs.friends", "tabs.communities", "tabs.discover", "tabs.me").map { context.tr(it) }
     val notifyPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun scrollPager(block: suspend () -> Unit) {
+        pagerScroll?.cancel()
+        pagerScroll = scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notifyPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -289,6 +309,11 @@ private fun Home(nav: NavHostController) {
         }
     }
     LaunchedEffect(query) {
+        if (query.isEmpty() && skipEmptyDiscover) {
+            skipEmptyDiscover = false
+            return@LaunchedEffect
+        }
+        skipEmptyDiscover = false
         kotlinx.coroutines.delay(250)
         model.searchDiscover(api, query)
     }
@@ -296,7 +321,10 @@ private fun Home(nav: NavHostController) {
     Box(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding()) {
         HorizontalPager(pager, Modifier.fillMaxSize().padding(bottom = 104.dp)) { page ->
             when (page) {
-                0 -> ChatsPane(model.chats, model.loading) { nav.navigate("chat/${it.getString("id")}") }
+                0 -> ChatsPane(model.chats, model.loading) {
+                    val id = it.optString("id")
+                    if (id.isNotBlank()) nav.navigate("chat/$id")
+                }
                 1 -> FriendsPane(
                     handle = handle,
                     onHandle = { handle = it },
@@ -343,7 +371,8 @@ private fun Home(nav: NavHostController) {
                             val room = withContext(Dispatchers.IO) {
                                 runCatching { api.post("/api/v1/chats/dm", JSONObject().put("identityId", friend.getString("identityId"))) }.getOrNull()
                             } ?: return@launch
-                            nav.navigate("chat/${room.getString("roomId")}")
+                            val roomId = room.optString("roomId")
+                            if (roomId.isNotBlank()) nav.navigate("chat/$roomId")
                         }
                     },
                     onBlock = { friend ->
@@ -353,8 +382,14 @@ private fun Home(nav: NavHostController) {
                         }
                     },
                 )
-                2 -> CommunitiesPane(model.communities, onCreate = { nav.navigate("new") }, onOpen = { nav.navigate("community/${it.getString("id")}") })
-                3 -> DiscoverPane(query, { query = it }, model.discover, model.people, onOpen = { nav.navigate("community/${it.getString("id")}") })
+                2 -> CommunitiesPane(model.communities, onCreate = { nav.navigate("new") }, onOpen = {
+                    val id = it.optString("id")
+                    if (id.isNotBlank()) nav.navigate("community/$id")
+                })
+                3 -> DiscoverPane(query, { query = it }, model.discover, model.people, onOpen = {
+                    val id = it.optString("id")
+                    if (id.isNotBlank()) nav.navigate("community/$id")
+                })
                 else -> MePane(model.me, nav)
             }
         }
@@ -365,14 +400,14 @@ private fun Home(nav: NavHostController) {
             onSelect = { i ->
                 barProgress = null
                 haptic(view)
-                scope.launch { pager.animateScrollToPage(i) }
+                scrollPager { pager.animateScrollToPage(i.coerceIn(0, 4)) }
             },
             onProgress = { p ->
                 barProgress = p
-                scope.launch {
+                scrollPager {
                     val clamped = p.coerceIn(0f, 4f)
-                    val page = clamped.toInt().coerceIn(0, 4)
-                    val frac = if (page >= 4) 0f else clamped - page
+                    val page = clamped.roundToInt().coerceIn(0, 4)
+                    val frac = (clamped - page).coerceIn(-0.5f, 0.5f)
                     pager.scrollToPage(page, frac)
                 }
             },
@@ -480,8 +515,8 @@ private fun FriendsPane(
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AvatarFace(req.optString("fromName"), null, 40.dp)
                         Text(req.optString("fromName"), modifier = Modifier.weight(1f), fontFamily = commonsSans(), fontWeight = FontWeight.Medium)
-                        Pill(context.tr("friends.accept"), { onAccept(req.getString("id")) }, filled = true)
-                        Pill(context.tr("friends.decline"), { onDecline(req.getString("id")) })
+                        Pill(context.tr("friends.accept"), { req.optString("id").takeIf { it.isNotBlank() }?.let(onAccept) }, filled = true)
+                        Pill(context.tr("friends.decline"), { req.optString("id").takeIf { it.isNotBlank() }?.let(onDecline) })
                     }
                 }
             }
@@ -493,7 +528,7 @@ private fun FriendsPane(
                     if (i > 0) Hairline()
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(req.optString("toName"), modifier = Modifier.weight(1f), fontFamily = commonsSans())
-                        Pill(context.tr("friends.cancelRequest"), { onCancel(req.getString("id")) })
+                        Pill(context.tr("friends.cancelRequest"), { req.optString("id").takeIf { it.isNotBlank() }?.let(onCancel) })
                     }
                 }
             }
