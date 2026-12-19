@@ -6,6 +6,7 @@ import {
   forgetSecrets,
   isSealedDraft,
   packetFromBody,
+  rewrapMembers,
   subscribeSecurity,
   verifyPublicBundle,
   type FileSeal,
@@ -63,6 +64,7 @@ type Ec1State = {
   wrapperDevice: string | null;
   myWrap: string | null;
   keys: { identityId: string; deviceId: string; publicJwk: PublicBundle }[];
+  memberDevices?: string[];
 };
 
 function clock(seconds: number) {
@@ -240,6 +242,13 @@ export function ChatRoom({ id }: { id: string }) {
       api<{ polls: Poll[] }>(`/api/v1/rooms/${id}/polls`).catch(() => ({ polls: [] as Poll[] })),
     ]);
     rawRef.current = data.messages;
+    if (ec1On && sessionRef.current && deviceRef.current) {
+      const state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1?device=${encodeURIComponent(deviceRef.current)}`).catch(() => null);
+      if (state) {
+        const members = state.keys.map((k) => k.publicJwk).filter((bundle) => verifyPublicBundle(bundle));
+        await rewrapNewDevices(state, members).catch(() => undefined);
+      }
+    }
     const shownMsgs = await reveal(data.messages);
     setMsgs(shownMsgs);
     setPolls(pollData.polls);
@@ -263,8 +272,9 @@ export function ChatRoom({ id }: { id: string }) {
         setSecurityAlert('identity');
         sessionRef.current = false;
       } else {
-        await execEc1('accept-epoch', { room: id, epoch: state.epoch, wrap: state.myWrap, wrapper: wrapper.publicJwk, members });
+        await execEc1('accept-epoch', { room: id, epoch: state.epoch, wrap: state.myWrap, wrapper: wrapper.publicJwk, members, memberDevices: state.memberDevices });
         sessionRef.current = true;
+        await rewrapNewDevices(state, members);
       }
     } else sessionRef.current = false;
     if (rawRef.current.length) setMsgs(await reveal(rawRef.current));
@@ -286,24 +296,41 @@ export function ChatRoom({ id }: { id: string }) {
       await refreshSecret(me);
       state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1?device=${encodeURIComponent(deviceRef.current)}`);
     }
-    const nextEpoch = state.enabled ? state.epoch : 1;
-    if (state.enabled && sessionRef.current) return;
     const keys = state.keys.some((k) => k.deviceId === deviceRef.current) ? state.keys : [...state.keys, { identityId: me, deviceId: deviceRef.current, publicJwk: myJwk }];
     const members = keys.map((k) => k.publicJwk).filter((bundle) => verifyPublicBundle(bundle));
     if (members.length !== keys.length) {
       setSecurityAlert('identity');
       return;
     }
+    const live = members.map((m) => m.deviceId).sort().join(',');
+    const bound = (state.memberDevices || []).slice().sort().join(',');
+    if (state.enabled && sessionRef.current && live === bound) {
+      await rewrapNewDevices(state, members);
+      return;
+    }
+    const nextEpoch = state.enabled ? state.epoch + 1 : 1;
     const created = await execEc1('establish-epoch', { room: id, epoch: nextEpoch, members });
     if (!created.wraps) throw new Error('ec1');
     const wraps = created.wraps.map((item) => {
       const key = keys.find((k) => k.deviceId === item.deviceId);
       return { identityId: key?.identityId || me, deviceId: item.deviceId, wrap: item.wrap };
     });
-    state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1`, { method: 'POST', body: JSON.stringify({ deviceId: deviceRef.current, wraps }) });
+    state = await api<Ec1State>(`/api/v1/rooms/${id}/ec1`, { method: 'POST', body: JSON.stringify({ deviceId: deviceRef.current, wraps, epoch: nextEpoch }) });
     sessionRef.current = true;
     setEc1On(true);
     setEpoch(state.epoch || nextEpoch);
+  }
+
+  async function rewrapNewDevices(state: Ec1State, members: PublicBundle[]) {
+    const bound = new Set(state.memberDevices || []);
+    const missing = members.filter((m) => !bound.has(m.deviceId));
+    if (!missing.length || !sessionRef.current) return;
+    const created = await rewrapMembers(id, missing);
+    const wraps = created.wraps.map((item) => {
+      const key = state.keys.find((k) => k.deviceId === item.deviceId);
+      return { identityId: key?.identityId || me, deviceId: item.deviceId, wrap: item.wrap };
+    });
+    await api(`/api/v1/rooms/${id}/ec1`, { method: 'POST', body: JSON.stringify({ deviceId: deviceRef.current, wraps, epoch: state.epoch }) });
   }
 
   async function persistDraft(value: string) {

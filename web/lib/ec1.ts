@@ -9,6 +9,7 @@ import {
   engineInit,
   engineOpenFile,
   engineOpenLocal,
+  engineRewrap,
   engineSafety,
   engineSealFile,
   engineSealLocal,
@@ -51,7 +52,12 @@ function ensureWorker(): Worker {
     if (event.data.ok) wait.resolve(event.data.result);
     else wait.reject(new Ec1Error(event.data.code || 'auth'));
   };
-  worker.onerror = () => emit({ code: 'worker' });
+  worker.onerror = () => {
+    emit({ code: 'worker' });
+    for (const wait of pending.values()) wait.reject(new Ec1Error('worker'));
+    pending.clear();
+    worker = null;
+  };
   return worker;
 }
 
@@ -78,8 +84,10 @@ async function localCall(op: string, payload: Record<string, unknown>): Promise<
     case 'createEpoch':
       return engineCreateEpoch(String(payload.roomId), Number(payload.epoch), payload.members as PublicBundle[]);
     case 'acceptWrap':
-      await engineAcceptWrap(String(payload.roomId), Number(payload.epoch), String(payload.wrap), payload.wrapper as PublicBundle, payload.members as PublicBundle[]);
+      await engineAcceptWrap(String(payload.roomId), Number(payload.epoch), String(payload.wrap), payload.wrapper as PublicBundle, payload.members as PublicBundle[], payload.memberDevices as string[] | undefined);
       return { ok: true };
+    case 'rewrap':
+      return engineRewrap(String(payload.roomId), payload.members as PublicBundle[]);
     case 'encrypt':
       return engineEncrypt({
         roomId: String(payload.roomId),
@@ -128,12 +136,22 @@ export async function createEpoch(roomId: string, epoch: number, members: Public
   return call<{ wraps: { deviceId: string; wrap: string }[] }>('createEpoch', { roomId, epoch, members }, roomId);
 }
 
-export async function acceptWrap(roomId: string, epoch: number, wrap: string, wrapper: PublicBundle, members: PublicBundle[]) {
+export async function acceptWrap(roomId: string, epoch: number, wrap: string, wrapper: PublicBundle, members: PublicBundle[], memberDevices?: string[]) {
   if (!verifyPublicBundle(wrapper)) {
     emit({ code: 'identity', roomId });
     throw new Ec1Error('identity');
   }
-  return call('acceptWrap', { roomId, epoch, wrap, wrapper, members }, roomId);
+  return call('acceptWrap', { roomId, epoch, wrap, wrapper, members, memberDevices }, roomId);
+}
+
+export async function rewrapMembers(roomId: string, members: PublicBundle[]) {
+  for (const member of members) {
+    if (!verifyPublicBundle(member)) {
+      emit({ code: 'identity', roomId });
+      throw new Ec1Error('identity');
+    }
+  }
+  return call<{ wraps: { deviceId: string; wrap: string }[] }>('rewrap', { roomId, members }, roomId);
 }
 
 export async function encryptMessage(roomId: string, userId: string, epoch: number, payload: Payload): Promise<SealedMessage> {

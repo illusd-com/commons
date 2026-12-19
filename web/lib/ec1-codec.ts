@@ -9,6 +9,7 @@ export const MAX_PACKET = 256 * 1024;
 export const HEADER_LEN = 108;
 export const NONCE_SLOT = 24;
 export const TAG_LEN = 16;
+export const SIG_LEN = 64;
 export const OUTER_PREFIX = HEADER_LEN + NONCE_SLOT;
 export const BUCKETS = [128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 196608, 262144] as const;
 
@@ -167,7 +168,7 @@ export function encodeHeader(header: OuterHeader): Uint8Array {
 }
 
 export function decodeHeader(packet: Uint8Array): OuterHeader {
-  if (packet.length < OUTER_PREFIX + TAG_LEN + 32) throw new Ec1Error('length');
+  if (packet.length < OUTER_PREFIX + TAG_LEN + SIG_LEN) throw new Ec1Error('length');
   if (packet.length > MAX_PACKET) throw new Ec1Error('length');
   if (packet[0] !== MAGIC_0 || packet[1] !== MAGIC_1) throw new Ec1Error('magic');
   if (packet[2] !== VERSION) throw new Ec1Error('version');
@@ -224,20 +225,34 @@ export function decodeInnerHeader(buf: Uint8Array): { header: InnerHeader; bytes
   };
 }
 
-export function packOuter(header: Uint8Array, nonceSlot: Uint8Array, ciphertext: Uint8Array): Uint8Array {
-  if (header.length !== HEADER_LEN || nonceSlot.length !== NONCE_SLOT) throw new Ec1Error('length');
-  const packet = concat(header, nonceSlot, ciphertext);
+export function packOuter(header: Uint8Array, nonceSlot: Uint8Array, ciphertext: Uint8Array, signature: Uint8Array): Uint8Array {
+  if (header.length !== HEADER_LEN || nonceSlot.length !== NONCE_SLOT || signature.length !== SIG_LEN) throw new Ec1Error('length');
+  const packet = concat(header, nonceSlot, ciphertext, signature);
   if (packet.length > MAX_PACKET) throw new Ec1Error('length');
   return packet;
 }
 
-export function splitOuter(packet: Uint8Array): { headerBytes: Uint8Array; header: OuterHeader; nonceSlot: Uint8Array; ciphertext: Uint8Array } {
+export function splitOuter(packet: Uint8Array): { headerBytes: Uint8Array; header: OuterHeader; nonceSlot: Uint8Array; ciphertext: Uint8Array; signature: Uint8Array; signed: Uint8Array } {
   const header = decodeHeader(packet);
+  if (packet.length < OUTER_PREFIX + TAG_LEN + NONCE_SLOT + TAG_LEN + SIG_LEN) throw new Ec1Error('length');
   const headerBytes = packet.slice(0, HEADER_LEN);
   const nonceSlot = packet.slice(HEADER_LEN, OUTER_PREFIX);
-  const ciphertext = packet.slice(OUTER_PREFIX);
+  const signature = packet.slice(packet.length - SIG_LEN);
+  const ciphertext = packet.slice(OUTER_PREFIX, packet.length - SIG_LEN);
   if (ciphertext.length < TAG_LEN + NONCE_SLOT + TAG_LEN) throw new Ec1Error('length');
-  return { headerBytes, header, nonceSlot, ciphertext };
+  return { headerBytes, header, nonceSlot, ciphertext, signature, signed: packet.slice(0, packet.length - SIG_LEN) };
+}
+
+export function packetSignBytes(signed: Uint8Array): Uint8Array {
+  return concat(text.encode('commons-ec1-v2-packet\0'), signed);
+}
+
+export function sortedDevices(devices: string[]): string[] {
+  return [...devices].sort();
+}
+
+export function wrapAad(roomId: string, epoch: number, memberDevices: string[], deviceId: string): string {
+  return `${roomId}|${epoch}|${sortedDevices(memberDevices).join(',')}|${deviceId}`;
 }
 
 export function packInner(header: Uint8Array, nonceSlot: Uint8Array, ciphertext: Uint8Array): Uint8Array {

@@ -2378,14 +2378,16 @@ export async function getRoomEc1(bag: Bag, roomId: string, deviceId: string) {
   let wrapperId: string | null = null;
   let wrapperDevice: string | null = null;
   let myWrap: string | null = null;
+  let memberDevices: string[] = [];
   if (enabled && epoch > 0) {
-    const ep = await one<Row>(bag.db, `SELECT wrapper_id, wrapper_device FROM ec1_epochs WHERE realm = ? AND room_id = ? AND epoch = ?`, [
+    const ep = await one<Row>(bag.db, `SELECT wrapper_id, wrapper_device, member_devices FROM ec1_epochs WHERE realm = ? AND room_id = ? AND epoch = ?`, [
       bag.actor.realm,
       roomId,
       epoch,
     ]);
     wrapperId = ep ? s(ep.wrapper_id) : null;
     wrapperDevice = ep ? s(ep.wrapper_device) : null;
+    memberDevices = parseMemberDevices(ep?.member_devices);
     if (deviceId) {
       const wrap = await one<{ wrap: string }>(
         bag.db,
@@ -2395,7 +2397,17 @@ export async function getRoomEc1(bag: Bag, roomId: string, deviceId: string) {
       myWrap = wrap ? s(wrap.wrap) : null;
     }
   }
-  return { enabled, epoch, wrapperId, wrapperDevice, myWrap, keys };
+  return { enabled, epoch, wrapperId, wrapperDevice, myWrap, keys, memberDevices };
+}
+
+function parseMemberDevices(raw: unknown): string[] {
+  if (typeof raw !== 'string' || !raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.map(String).filter(Boolean).sort() : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function saveEc1Wraps(bag: Bag, roomId: string, body: Row) {
@@ -2406,16 +2418,37 @@ export async function saveEc1Wraps(bag: Bag, roomId: string, body: Row) {
   const members = new Set(await audienceIds(bag, room));
   if (!members.has(bag.actor.identityId)) throw new HttpError(403, 'forbidden');
   let epoch = n(room.ec1_epoch);
+  const requested = Number(body.epoch);
+  const memberDevices = [...new Set(wraps.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const dev = typeof (item as Row).deviceId === 'string' ? String((item as Row).deviceId).slice(0, 80) : '';
+    return dev ? [dev] : [];
+  }))].sort();
   if (n(room.ec1) !== 1) {
     epoch = 1;
-    await run(bag.db, `INSERT INTO ec1_epochs (realm, room_id, epoch, wrapper_id, wrapper_device, created_at) VALUES (?, ?, 1, ?, ?, ?)`, [
+    await run(bag.db, `INSERT INTO ec1_epochs (realm, room_id, epoch, wrapper_id, wrapper_device, member_devices, created_at) VALUES (?, ?, 1, ?, ?, ?, ?)`, [
       bag.actor.realm,
       roomId,
       bag.actor.identityId,
       deviceId,
+      JSON.stringify(memberDevices),
       bag.now,
     ]);
     await run(bag.db, `UPDATE rooms SET ec1 = 1, ec1_epoch = 1 WHERE realm = ? AND id = ?`, [bag.actor.realm, roomId]);
+  } else if (requested === epoch + 1) {
+    epoch = requested;
+    await run(bag.db, `INSERT INTO ec1_epochs (realm, room_id, epoch, wrapper_id, wrapper_device, member_devices, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, [
+      bag.actor.realm,
+      roomId,
+      epoch,
+      bag.actor.identityId,
+      deviceId,
+      JSON.stringify(memberDevices),
+      bag.now,
+    ]);
+    await run(bag.db, `UPDATE rooms SET ec1_epoch = ? WHERE realm = ? AND id = ?`, [epoch, bag.actor.realm, roomId]);
+  } else if (requested && requested !== epoch) {
+    throw new HttpError(409, 'epoch');
   }
   for (const item of wraps.slice(0, 500)) {
     if (!item || typeof item !== 'object') continue;

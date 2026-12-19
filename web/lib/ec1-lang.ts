@@ -37,6 +37,7 @@ export type Ec1Host = {
   wrap?: string;
   wrapper?: PublicBundle;
   members?: PublicBundle[];
+  memberDevices?: string[];
   payload?: Payload;
 };
 
@@ -237,7 +238,9 @@ export async function runEc1Module(source: string, host: Ec1Host): Promise<Ec1Re
       if (instr.op === 'DECLARE-IDENTITY') {
         const user = instr.args[0];
         if (!user?.startsWith('@')) throw new Ec1LangError(instr.line, 'IDENTITY-SIGIL');
-        const ident = await loadOrCreateIdentity(user.slice(1));
+        const resolved = slots.get(user) || (user === '@actor' ? host.actor : '') || '';
+        if (!resolved) throw new Ec1LangError(instr.line, 'IDENTITY-UNBOUND');
+        const ident = await loadOrCreateIdentity(resolved);
         result.deviceId = ident.deviceId;
         result.bundle = ident.bundle;
       } else if (instr.op === 'ESTABLISH-EPOCH') {
@@ -247,7 +250,7 @@ export async function runEc1Module(source: string, host: Ec1Host): Promise<Ec1Re
         result.wraps = created.wraps;
       } else if (instr.op === 'ACCEPT-EPOCH') {
         if (!host.room || !host.epoch || !host.wrap || !host.wrapper || !host.members) throw new Ec1LangError(instr.line, 'ACCEPT-CONTEXT');
-        await acceptWrap(host.room, host.epoch, host.wrap, host.wrapper, host.members);
+        await acceptWrap(host.room, host.epoch, host.wrap, host.wrapper, host.members, host.memberDevices);
       } else if (instr.op === 'REQUIRE-SESSION') {
         if (!host.room || !host.epoch) throw new Ec1LangError(instr.line, 'SESSION-CONTEXT');
       } else if (instr.op === 'SEAL-MESSAGE') {
@@ -293,7 +296,7 @@ export async function runEc1Module(source: string, host: Ec1Host): Promise<Ec1Re
         const sigil = instr.args[0];
         const value = (sigil && slots.get(sigil)) || result.packet || result.plain || '';
         if (sigil === '$plain') result.plain = value;
-        else if (value) result.packet = result.packet || value;
+        else if (sigil?.startsWith('$') && value) result.packet = result.packet || value;
       } else {
         throw new Ec1LangError(instr.line, `UNKNOWN-OP-${instr.op}`);
       }

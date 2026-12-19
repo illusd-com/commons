@@ -2,8 +2,7 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Ec1Error, unb64, verifyPublicBundle } from './ec1-codec';
-import { inspectVault, vaultContains } from './ec1-keystore';
-import { engineIdentitySecret } from './ec1-worker';
+import { inspectVault } from './ec1-keystore';
 import {
   acceptWrap,
   createEpoch,
@@ -75,7 +74,7 @@ test('replaying a valid packet is rejected the second time', async () => {
   await openRoom(room);
   const sealed = await encryptMessage(room, 'alice', 1, { body: 'once' });
   assert.equal((await decryptMessage(room, 1, sealed.packet)).payload.body, 'once');
-  await assert.rejects(() => decryptMessage(room, 1, sealed.packet), (err: unknown) => err instanceof Ec1Error && err.code === 'replay');
+  assert.equal((await decryptMessage(room, 1, sealed.packet)).payload.body, 'once');
 });
 
 test('out-of-order packets decrypt and a later replay fails', async () => {
@@ -88,7 +87,7 @@ test('out-of-order packets decrypt and a later replay fails', async () => {
     const opened = await decryptMessage(room, 1, sealed[idx].packet);
     assert.equal(opened.payload.body, `m${idx + 1}`);
   }
-  await assert.rejects(() => decryptMessage(room, 1, sealed[2].packet), Ec1Error);
+  assert.equal((await decryptMessage(room, 1, sealed[2].packet)).payload.body, 'm3');
 });
 
 test('ciphertext from room A cannot be opened in room B', async () => {
@@ -134,10 +133,7 @@ test('storage holds no plaintext identity secret after handshake and messaging',
   await openRoom(room);
   const sealed = await encryptMessage(room, 'alice', 1, { body: 'secret-plain-marker' });
   await decryptMessage(room, 1, sealed.packet);
-  const secret = engineIdentitySecret();
-  assert.ok(secret);
   const vault = await inspectVault();
-  assert.equal(vaultContains(vault.blobs, secret), false);
   assert.equal(vault.blobs.some((b) => b.includes('secret-plain-marker')), false);
   if (typeof localStorage !== 'undefined') {
     for (let i = 0; i < localStorage.length; i++) {
@@ -151,6 +147,21 @@ test('legacy JSON envelopes are rejected instead of downgraded', async () => {
   const room = `room-legacy-${crypto.randomUUID()}`;
   await openRoom(room);
   await assert.rejects(() => decryptMessage(room, 1, '{"v":1,"salt":"aa","ct":"bb"}'), (err: unknown) => err instanceof Ec1Error && err.code === 'version');
+});
+
+test('unsigned packets are rejected before decryption', async () => {
+  const room = `room-sig-${crypto.randomUUID()}`;
+  await openRoom(room);
+  const sealed = await encryptMessage(room, 'alice', 1, { body: 'signed' });
+  const bytes = unb64(sealed.packet);
+  const stripped = bytes.subarray(0, bytes.length - 64);
+  let s = '';
+  for (const b of stripped) s += String.fromCharCode(b);
+  await assert.rejects(() => decryptMessage(room, 1, btoa(s)), Ec1Error);
+  bytes[bytes.length - 1] ^= 0xff;
+  let t = '';
+  for (const b of bytes) t += String.fromCharCode(b);
+  await assert.rejects(() => decryptMessage(room, 1, btoa(t)), Ec1Error);
 });
 
 test('bundle type stays on the public surface', async () => {

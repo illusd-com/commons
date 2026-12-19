@@ -19,10 +19,13 @@ import {
   nonceSlotFor,
   packInner,
   packOuter,
+  packetSignBytes,
   padPlain,
   randomBytes,
   readNonce,
   routeHash,
+  SIG_LEN,
+  sortedDevices,
   splitInner,
   splitOuter,
   timingSafeEqual,
@@ -30,6 +33,7 @@ import {
   unpadPlain,
   verifyPublicBundle,
   wipe,
+  wrapAad,
   type PublicBundle,
 } from './ec1-codec';
 import { initKeystore, openRecord, sealRecord, withRoomLock } from './ec1-keystore';
@@ -53,7 +57,9 @@ type Identity = {
 
 type Skip = { key: Uint8Array; exp: number };
 type Chain = { next: number; key: Uint8Array };
+type CachedPlain = { plain: string; recipe: number; hex: string; color: string; userId: string; deviceId: string; type: number; seq: number };
 type RoomState = {
+  seed: Uint8Array;
   root: Uint8Array;
   epoch: number;
   sendSeq: number;
@@ -61,6 +67,8 @@ type RoomState = {
   skipped: Record<string, Skip>;
   seen: string[];
   peers: Record<string, string>;
+  memberDevices: string[];
+  history: Record<string, CachedPlain>;
 };
 
 type Sealed = { packet: string; recipe: number; hex: string; color: string; seq: number };
@@ -218,7 +226,18 @@ async function persistIdentity(id: Identity) {
 async function persistRoom(roomId: string, state: RoomState) {
   const skipped = Object.fromEntries(Object.entries(state.skipped).map(([k, v]) => [k, { key: b64(v.key), exp: v.exp }]));
   const chains = Object.fromEntries(Object.entries(state.chains).map(([k, v]) => [k, { next: v.next, key: b64(v.key) }]));
-  const raw = te.encode(JSON.stringify({ root: b64(state.root), epoch: state.epoch, sendSeq: state.sendSeq, chains, skipped, seen: [], peers: state.peers }));
+  const raw = te.encode(JSON.stringify({
+    seed: b64(state.seed),
+    root: b64(state.root),
+    epoch: state.epoch,
+    sendSeq: state.sendSeq,
+    chains,
+    skipped,
+    seen: state.seen,
+    peers: state.peers,
+    memberDevices: state.memberDevices,
+    history: state.history,
+  }));
   await sealRecord(`room:${roomId}`, raw);
   wipe(raw);
 }
@@ -227,6 +246,7 @@ async function loadRoom(roomId: string): Promise<RoomState | null> {
   const raw = await openRecord(`room:${roomId}`);
   if (!raw) return null;
   const parsed = JSON.parse(utf8.decode(raw)) as {
+    seed?: string;
     root: string;
     epoch: number;
     sendSeq: number;
@@ -234,6 +254,8 @@ async function loadRoom(roomId: string): Promise<RoomState | null> {
     skipped: Record<string, { key: string; exp: number }>;
     seen: string[];
     peers: Record<string, string>;
+    memberDevices?: string[];
+    history?: Record<string, CachedPlain>;
   };
   wipe(raw);
   const chains: Record<string, Chain> = {};
@@ -243,7 +265,20 @@ async function loadRoom(roomId: string): Promise<RoomState | null> {
   for (const [k, v] of Object.entries(parsed.skipped)) {
     if (v.exp > now) skipped[k] = { key: unb64(v.key), exp: v.exp };
   }
-  return { root: unb64(parsed.root), epoch: parsed.epoch, sendSeq: parsed.sendSeq, chains, skipped, seen: [], peers: parsed.peers };
+  const seed = unb64(parsed.seed || parsed.root);
+  const members = sortedDevices(parsed.memberDevices || Object.keys(parsed.peers));
+  return {
+    seed,
+    root: parsed.seed ? await treeMix(seed, members) : unb64(parsed.root),
+    epoch: parsed.epoch,
+    sendSeq: parsed.sendSeq,
+    chains,
+    skipped,
+    seen: Array.isArray(parsed.seen) ? parsed.seen : [],
+    peers: parsed.peers,
+    memberDevices: members,
+    history: parsed.history || {},
+  };
 }
 
 async function chainKey(root: Uint8Array, roomId: string, deviceId: string): Promise<Uint8Array> {
@@ -286,14 +321,6 @@ function pruneSkipped(state: RoomState) {
   }
 }
 
-async function deriveFromRoot(root: Uint8Array, roomId: string, deviceId: string, seq: number): Promise<Uint8Array> {
-  if (!Number.isInteger(seq) || seq < 1 || seq > 10000000) throw new Ec1Error('seq');
-  const chain = { next: 1, key: await chainKey(root, roomId, deviceId) };
-  const key = await advanceChain(chain, seq);
-  wipe(chain.key);
-  return key;
-}
-
 async function messageKey(state: RoomState, roomId: string, deviceId: string, seq: number, markReplay: boolean): Promise<Uint8Array> {
   pruneSkipped(state);
   const slot = `${deviceId}:${seq}`;
@@ -310,14 +337,20 @@ async function messageKey(state: RoomState, roomId: string, deviceId: string, se
     chain = { next: 1, key: await chainKey(state.root, roomId, deviceId) };
     state.chains[deviceId] = chain;
   }
-  if (seq >= chain.next && seq - chain.next <= SKIP_MAX) {
-    for (let i = chain.next; i < seq; i++) {
-      const skippedKey = await advanceChain(chain, i);
-      state.skipped[`${deviceId}:${i}`] = { key: skippedKey, exp: Date.now() + SKIP_TTL };
-    }
-    return advanceChain(chain, seq);
+  if (seq < chain.next || seq - chain.next > SKIP_MAX) throw new Ec1Error('seq');
+  for (let i = chain.next; i < seq; i++) {
+    const skippedKey = await advanceChain(chain, i);
+    state.skipped[`${deviceId}:${i}`] = { key: skippedKey, exp: Date.now() + SKIP_TTL };
   }
-  return deriveFromRoot(state.root, roomId, deviceId, seq);
+  return advanceChain(chain, seq);
+}
+
+function mergePeers(state: RoomState, peers: Record<string, string>) {
+  for (const [deviceId, ed] of Object.entries(peers)) {
+    const prev = state.peers[deviceId];
+    if (prev && prev !== ed) throw new Ec1Error('identity');
+    state.peers[deviceId] = ed;
+  }
 }
 
 async function hybridWrap(peer: PublicBundle, root: Uint8Array, aad: string): Promise<string> {
@@ -373,6 +406,36 @@ function treeMix(root: Uint8Array, members: string[]): Promise<Uint8Array> {
   return hkdf(root, te.encode(path), te.encode('commons-ec1-v2-treekem'), 32);
 }
 
+export function engineSnapshotIdentity(): Record<string, string> | null {
+  if (!identity) return null;
+  return {
+    userId: identity.userId,
+    deviceId: identity.deviceId,
+    edSk: b64(identity.edSk),
+    edPk: b64(identity.edPk),
+    xSk: b64(identity.xSk),
+    xPk: b64(identity.xPk),
+    kemSk: b64(identity.kemSk),
+    kemPk: b64(identity.kemPk),
+  };
+}
+
+export async function engineAdoptIdentity(snap: Record<string, string>) {
+  await initKeystore();
+  identity = {
+    userId: snap.userId,
+    deviceId: snap.deviceId,
+    edSk: unb64(snap.edSk),
+    edPk: unb64(snap.edPk),
+    xSk: unb64(snap.xSk),
+    xPk: unb64(snap.xPk),
+    kemSk: unb64(snap.kemSk),
+    kemPk: unb64(snap.kemPk),
+  };
+  await persistIdentity(identity);
+  return { deviceId: identity.deviceId, bundle: publicBundle(identity) };
+}
+
 export async function engineInit(userId: string): Promise<{ deviceId: string; bundle: PublicBundle }> {
   await initKeystore();
   const saved = await openRecord(`identity:${userId}`);
@@ -398,19 +461,23 @@ export async function engineInit(userId: string): Promise<{ deviceId: string; bu
   return { deviceId: identity.deviceId, bundle: publicBundle(identity) };
 }
 
-export async function engineOpenRoom(roomId: string, epoch: number, root: Uint8Array, peers: Record<string, string>) {
+export async function engineOpenRoom(roomId: string, epoch: number, root: Uint8Array, peers: Record<string, string>, memberDevices?: string[]) {
   await withRoomLock(roomId, async () => {
     const existing = rooms.get(roomId) || (await loadRoom(roomId));
+    const bound = sortedDevices(memberDevices?.length ? memberDevices : Object.keys(peers));
     if (existing && existing.epoch === epoch) {
+      mergePeers(existing, peers);
       rooms.set(roomId, existing);
+      await persistRoom(roomId, existing);
       return;
     }
     if (existing) {
       wipe(existing.root);
+      wipe(existing.seed);
       for (const chain of Object.values(existing.chains)) wipe(chain.key);
     }
-    const mixed = await treeMix(root, Object.keys(peers));
-    const state: RoomState = { root: mixed, epoch, sendSeq: 0, chains: {}, skipped: {}, seen: [], peers };
+    const mixed = await treeMix(root, bound);
+    const state: RoomState = { seed: root.slice(), root: mixed, epoch, sendSeq: 0, chains: {}, skipped: {}, seen: [], peers, memberDevices: bound, history: {} };
     rooms.set(roomId, state);
     await persistRoom(roomId, state);
   });
@@ -419,19 +486,21 @@ export async function engineOpenRoom(roomId: string, epoch: number, root: Uint8A
 export async function engineCreateEpoch(roomId: string, epoch: number, members: PublicBundle[]): Promise<{ wraps: { deviceId: string; wrap: string }[]; root: string }> {
   if (!identity) throw new Ec1Error('identity');
   const root = randomBytes(32);
+  const memberDevices = sortedDevices(members.map((m) => m.deviceId));
   const wraps = [];
   for (const peer of members) {
     if (!verifyPublicBundle(peer)) throw new Ec1Error('identity');
-    wraps.push({ deviceId: peer.deviceId, wrap: await hybridWrap(peer, root, `${roomId}|${epoch}|${peer.deviceId}`) });
+    wraps.push({ deviceId: peer.deviceId, wrap: await hybridWrap(peer, root, wrapAad(roomId, epoch, memberDevices, peer.deviceId)) });
   }
   const peers = Object.fromEntries(members.map((m) => [m.deviceId, m.ed25519]));
-  await engineOpenRoom(roomId, epoch, root, peers);
+  await engineOpenRoom(roomId, epoch, root, peers, memberDevices);
   wipe(root);
   return { wraps, root: '' };
 }
 
-export async function engineAcceptWrap(roomId: string, epoch: number, wrap: string, wrapper: PublicBundle, members: PublicBundle[]) {
-  const root = await hybridUnwrap(wrapper, wrap, `${roomId}|${epoch}|${identity?.deviceId || ''}`);
+export async function engineAcceptWrap(roomId: string, epoch: number, wrap: string, wrapper: PublicBundle, members: PublicBundle[], memberDevices?: string[]) {
+  const bound = sortedDevices(memberDevices?.length ? memberDevices : members.map((m) => m.deviceId));
+  const root = await hybridUnwrap(wrapper, wrap, wrapAad(roomId, epoch, bound, identity?.deviceId || ''));
   const peers = Object.fromEntries(members.map((m) => [m.deviceId, m.ed25519]));
   const known = rooms.get(roomId) || (await loadRoom(roomId));
   if (known) {
@@ -440,8 +509,21 @@ export async function engineAcceptWrap(roomId: string, epoch: number, wrap: stri
       if (prev && prev !== peer.ed25519) throw new Ec1Error('identity');
     }
   }
-  await engineOpenRoom(roomId, epoch, root, peers);
+  await engineOpenRoom(roomId, epoch, root, peers, bound);
   wipe(root);
+}
+
+export async function engineRewrap(roomId: string, members: PublicBundle[]): Promise<{ wraps: { deviceId: string; wrap: string }[] }> {
+  if (!identity) throw new Ec1Error('identity');
+  const state = await roomState(roomId);
+  const wraps = [];
+  for (const peer of members) {
+    if (!verifyPublicBundle(peer)) throw new Ec1Error('identity');
+    mergePeers(state, { [peer.deviceId]: peer.ed25519 });
+    wraps.push({ deviceId: peer.deviceId, wrap: await hybridWrap(peer, state.seed, wrapAad(roomId, state.epoch, state.memberDevices, peer.deviceId)) });
+  }
+  await persistRoom(roomId, state);
+  return { wraps };
 }
 
 async function roomState(roomId: string): Promise<RoomState> {
@@ -479,8 +561,21 @@ export async function engineEncrypt(input: { roomId: string; userId: string; typ
     const innerCt = await aeadEncrypt(recipe, 'inner', material.innerKey, material.innerIv, frame, domainAad(innerHeader, recipe, 'inner'));
     const inner = packInner(innerHeader, nonceSlotFor(innerAes, innerNonce), innerCt);
     const outerCt = await aeadEncrypt(recipe, 'outer', material.outerKey, material.outerIv, inner, domainAad(header, recipe, 'outer'));
-    const packet = packOuter(header, nonceSlotFor(recipeOuterAes(recipe), outerNonce), outerCt);
+    const unsigned = concat(header, nonceSlotFor(recipeOuterAes(recipe), outerNonce), outerCt);
+    const signature = ed25519.sign(packetSignBytes(unsigned), identity!.edSk);
+    const packet = packOuter(header, nonceSlotFor(recipeOuterAes(recipe), outerNonce), outerCt, signature);
     const mark = await fingerprint(material.seed);
+    const packetB64 = b64(packet);
+    state.history[packetB64] = {
+      plain: utf8.decode(input.plain),
+      recipe,
+      hex: mark.hex,
+      color: mark.color,
+      userId: input.userId,
+      deviceId: identity!.deviceId,
+      type: input.type,
+      seq,
+    };
     await persistRoom(input.roomId, state);
     wipe(msgKey);
     wipe(salt);
@@ -505,9 +600,13 @@ export async function engineDecrypt(input: { roomId: string; packet: string; epo
   const expectChannel = await channelHash(input.roomId);
   if (!timingSafeEqual(outer.header.channel, expectChannel)) throw new Ec1Error('auth');
   const now = minuteBucket();
-  if (outer.header.bucket + 7n * 24n * 60n < now || outer.header.bucket > now + 5n) throw new Ec1Error('replay');
+  if (outer.header.bucket > now + 5n) throw new Ec1Error('replay');
   return withRoomLock(input.roomId, async () => {
     const state = await roomState(input.roomId);
+    const cached = state.history[input.packet];
+    if (cached) {
+      return { plain: te.encode(cached.plain), recipe: cached.recipe, hex: cached.hex, color: cached.color, userId: cached.userId, deviceId: cached.deviceId, type: cached.type, seq: cached.seq };
+    }
     if (outer.header.seq < 1n || outer.header.seq > 10000000n) throw new Ec1Error('seq');
     const seq = Number(outer.header.seq);
     const route = outer.header.route;
@@ -517,6 +616,8 @@ export async function engineDecrypt(input: { roomId: string; packet: string; epo
       if (timingSafeEqual(hash, route)) senderDevice = deviceId;
     }
     if (!senderDevice) throw new Ec1Error('identity');
+    const senderEd = senderDevice === identity?.deviceId ? identity.edPk : unb64(state.peers[senderDevice] || '');
+    if (senderEd.length !== 32 || outer.signature.length !== SIG_LEN || !ed25519.verify(outer.signature, packetSignBytes(outer.signed), senderEd)) throw new Ec1Error('auth');
     const msgKey = await messageKey(state, input.roomId, senderDevice, seq, true);
     const material = await deriveMaterial(msgKey, outer.header.salt, senderDevice, input.roomId, outer.header.epoch, outer.header.seq);
     if (material.recipe !== outer.header.recipe) {
@@ -543,6 +644,8 @@ export async function engineDecrypt(input: { roomId: string; packet: string; epo
     const plain = unpadPlain(frame);
     const mark = await fingerprint(material.seed);
     state.seen.push(`${senderDevice}:${seq}`);
+    const plainText = utf8.decode(plain);
+    state.history[input.packet] = { plain: plainText, recipe: outer.header.recipe, hex: mark.hex, color: mark.color, userId: inner.header.userId, deviceId: inner.header.deviceId, type: inner.header.type, seq };
     await persistRoom(input.roomId, state);
     wipe(msgKey);
     wipe(material.raw);
@@ -607,10 +710,6 @@ export async function engineOpenFile(packed: Uint8Array, keyB64: string, mime: s
   }
 }
 
-export function engineIdentitySecret(): Uint8Array | null {
-  return identity ? identity.edSk.slice() : null;
-}
-
 export async function engineWipe() {
   if (identity) {
     wipe(identity.edSk);
@@ -619,6 +718,7 @@ export async function engineWipe() {
   }
   for (const state of rooms.values()) {
     wipe(state.root);
+    wipe(state.seed);
     for (const chain of Object.values(state.chains)) wipe(chain.key);
   }
   rooms.clear();
@@ -635,8 +735,10 @@ async function handle(req: Req): Promise<unknown> {
     case 'createEpoch':
       return engineCreateEpoch(String(p.roomId), Number(p.epoch), p.members as PublicBundle[]);
     case 'acceptWrap':
-      await engineAcceptWrap(String(p.roomId), Number(p.epoch), String(p.wrap), p.wrapper as PublicBundle, p.members as PublicBundle[]);
+      await engineAcceptWrap(String(p.roomId), Number(p.epoch), String(p.wrap), p.wrapper as PublicBundle, p.members as PublicBundle[], p.memberDevices as string[] | undefined);
       return { ok: true };
+    case 'rewrap':
+      return engineRewrap(String(p.roomId), p.members as PublicBundle[]);
     case 'encrypt': {
       const plain = typeof p.plain === 'string' ? te.encode(p.plain) : new Uint8Array(p.plain as ArrayBuffer);
       const sealed = await engineEncrypt({ roomId: String(p.roomId), userId: String(p.userId), type: Number(p.type || 1), plain, epoch: Number(p.epoch) });
@@ -686,4 +788,5 @@ if (typeof workerScope.WorkerGlobalScope !== 'undefined' && typeof workerScope.p
 void HEADER_LEN;
 void VERSION;
 void NONCE_SLOT;
+void SIG_LEN;
 void decodeHeader;

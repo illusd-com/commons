@@ -75,12 +75,17 @@ data class Ec1Identity(
     }
 }
 
+private data class Chain(var next: Int, var key: ByteArray)
 private data class RoomSession(
+    val seed: ByteArray,
     val root: ByteArray,
     val epoch: Int,
     var sendSeq: Int,
     val peers: MutableMap<String, String>,
     val seen: MutableSet<String>,
+    val memberDevices: List<String>,
+    val chains: MutableMap<String, Chain>,
+    val skipped: MutableMap<String, ByteArray>,
 )
 
 object Ec1 {
@@ -127,9 +132,32 @@ object Ec1 {
     fun bundleBytes(bundle: Ec1Bundle): ByteArray =
         "commons-ec1-v2-id\u0000${bundle.deviceId}\u0000".toByteArray() + unb64(bundle.ed25519) + unb64(bundle.x25519) + unb64(bundle.mlkem)
 
-    fun openRoom(roomId: String, epoch: Int, root: ByteArray, peers: Map<String, String>) {
-        val mixed = hkdf(root, peers.keys.sorted().joinToString("|").toByteArray(), "commons-ec1-v2-treekem".toByteArray(), 32)
-        rooms[roomId] = RoomSession(mixed, epoch, 0, peers.toMutableMap(), mutableSetOf())
+    fun wrapAad(roomId: String, epoch: Int, memberDevices: Collection<String>, deviceId: String): String =
+        "$roomId|$epoch|${memberDevices.sorted().joinToString(",")}|$deviceId"
+
+    fun openRoom(roomId: String, epoch: Int, root: ByteArray, peers: Map<String, String>, memberDevices: Collection<String> = peers.keys, sendSeq: Int = 0) {
+        val existing = rooms[roomId]
+        if (existing != null && existing.epoch == epoch) {
+            for ((device, ed) in peers) {
+                val prev = existing.peers[device]
+                if (prev != null && prev != ed) throw Ec1Exception("identity")
+                existing.peers[device] = ed
+            }
+            return
+        }
+        val bound = memberDevices.sorted()
+        val mixed = hkdf(root, bound.joinToString("|").toByteArray(), "commons-ec1-v2-treekem".toByteArray(), 32)
+        rooms[roomId] = RoomSession(root.copyOf(), mixed, epoch, sendSeq, peers.toMutableMap(), mutableSetOf(), bound, mutableMapOf(), mutableMapOf())
+    }
+
+    fun forgetRoom(roomId: String) {
+        rooms.remove(roomId)
+    }
+
+    fun sendSeq(roomId: String): Int = rooms[roomId]?.sendSeq ?: 0
+
+    fun restoreSendSeq(roomId: String, seq: Int) {
+        rooms[roomId]?.let { if (seq > it.sendSeq) it.sendSeq = seq }
     }
 
     fun wrap(peer: Ec1Bundle, root: ByteArray, aad: String): String {
@@ -184,15 +212,18 @@ object Ec1 {
         val innerCt = aead(material.recipe, false, material.innerKey, material.innerIv, frame, domain(innerHeader, material.recipe, "inner"), true)
         val inner = innerHeader + nonceSlot(innerAes, if (innerAes) material.innerIv.copyOf(12) else material.innerIv) + innerCt
         val outerCt = aead(material.recipe, true, material.outerKey, material.outerIv, inner, domain(header, material.recipe, "outer"), true)
-        val packet = header + nonceSlot(material.recipe == 0 || material.recipe == 3, if (material.recipe == 0 || material.recipe == 3) material.outerIv.copyOf(12) else material.outerIv) + outerCt
+        val unsigned = header + nonceSlot(material.recipe == 0 || material.recipe == 3, if (material.recipe == 0 || material.recipe == 3) material.outerIv.copyOf(12) else material.outerIv) + outerCt
+        val packet = unsigned + sign(me.edSk, "commons-ec1-v2-packet\u0000".toByteArray() + unsigned)
         return b64(packet)
     }
 
-    fun decrypt(roomId: String, epoch: Int, packetB64: String): String {
+    fun decrypt(roomId: String, epoch: Int, packetB64: String): String = jsonBody(decryptRaw(roomId, epoch, packetB64))
+
+    fun decryptRaw(roomId: String, epoch: Int, packetB64: String): String {
         val me = identity ?: throw Ec1Exception("identity")
         val room = rooms[roomId] ?: throw Ec1Exception("session")
         val packet = unb64(packetB64)
-        if (packet.size < 132 || packet[0] != 0xe1.toByte() || packet[1] != 0xc1.toByte() || packet[2] != 0x02.toByte()) throw Ec1Exception("version")
+        if (packet.size < 196 || packet[0] != 0xe1.toByte() || packet[1] != 0xc1.toByte() || packet[2] != 0x02.toByte()) throw Ec1Exception("version")
         val recipe = packet[3].toInt() and 255
         if (recipe > 3) throw Ec1Exception("recipe")
         val packetEpoch = u64(packet, 52).toInt()
@@ -201,8 +232,12 @@ object Ec1 {
         if (!packet.copyOfRange(36, 52).contentEquals(channelHash(roomId))) throw Ec1Exception("auth")
         val route = packet.copyOfRange(4, 36)
         val sender = (room.peers.keys + me.deviceId).firstOrNull { route.contentEquals(routeHash(it)) } ?: throw Ec1Exception("identity")
+        val signed = packet.copyOfRange(0, packet.size - 64)
+        val signature = packet.copyOfRange(packet.size - 64, packet.size)
+        val senderEd = if (sender == me.deviceId) me.edPk else room.peers[sender]?.let { unb64(it) } ?: throw Ec1Exception("identity")
+        if (senderEd.size != 32 || !verify(senderEd, "commons-ec1-v2-packet\u0000".toByteArray() + signed, signature)) throw Ec1Exception("auth")
         val slot = "$sender:$seq"
-        if (!room.seen.add(slot)) throw Ec1Exception("replay")
+        if (slot in room.seen) throw Ec1Exception("replay")
         val salt = packet.copyOfRange(68, 100)
         val msgKey = messageKey(room, roomId, sender, seq)
         val material = derive(msgKey, salt, sender, roomId, epoch, seq)
@@ -212,7 +247,7 @@ object Ec1 {
         val expectOuter = if (outerAes) material.outerIv.copyOf(12) else material.outerIv
         if (!outerNonce.contentEquals(expectOuter)) throw Ec1Exception("auth")
         val header = packet.copyOfRange(0, 108)
-        val innerBuf = aead(recipe, true, material.outerKey, material.outerIv, packet.copyOfRange(132, packet.size), domain(header, recipe, "outer"), false)
+        val innerBuf = aead(recipe, true, material.outerKey, material.outerIv, packet.copyOfRange(132, packet.size - 64), domain(header, recipe, "outer"), false)
         val decoded = splitInner(innerBuf)
         if (decoded.deviceId != sender) throw Ec1Exception("auth")
         val innerAes = recipe == 1 || recipe == 2
@@ -221,7 +256,8 @@ object Ec1 {
         if (!innerNonce.contentEquals(expectInner)) throw Ec1Exception("auth")
         val frame = aead(recipe, false, material.innerKey, material.innerIv, decoded.ciphertext, domain(decoded.header, recipe, "inner"), false)
         val plain = unpad(frame)
-        return jsonBody(String(plain, Charsets.UTF_8))
+        room.seen.add(slot)
+        return String(plain, Charsets.UTF_8)
     }
 
     private fun jsonBody(raw: String): String {
@@ -273,11 +309,18 @@ object Ec1 {
     }
 
     private fun messageKey(room: RoomSession, roomId: String, deviceId: String, seq: Int): ByteArray {
-        var chain = hkdf(room.root, "chain\u0000$roomId\u0000$deviceId".toByteArray(), "commons-ec1-v2-chain".toByteArray(), 32)
+        room.skipped.remove("$deviceId:$seq")?.let { return it }
+        val chain = room.chains.getOrPut(deviceId) {
+            Chain(1, hkdf(room.root, "chain\u0000$roomId\u0000$deviceId".toByteArray(), "commons-ec1-v2-chain".toByteArray(), 32))
+        }
+        if (seq < chain.next || seq - chain.next > 200) throw Ec1Exception("seq")
         var msg = ByteArray(32)
-        for (i in 1..seq) {
-            msg = hkdf(chain, i.toString().toByteArray(), "commons-ec1-v2-msg".toByteArray(), 32)
-            chain = hkdf(chain, i.toString().toByteArray(), "commons-ec1-v2-next".toByteArray(), 32)
+        while (chain.next <= seq) {
+            val i = chain.next
+            msg = hkdf(chain.key, i.toString().toByteArray(), "commons-ec1-v2-msg".toByteArray(), 32)
+            chain.key = hkdf(chain.key, i.toString().toByteArray(), "commons-ec1-v2-next".toByteArray(), 32)
+            if (i < seq) room.skipped["$deviceId:$i"] = msg
+            chain.next = i + 1
         }
         return msg
     }
@@ -314,12 +357,30 @@ object Ec1 {
     }
 
     private fun splitInner(buf: ByteArray): Inner {
+        if (buf.size < 2 + 1 + 2 + 1 + 8 + 1 + 24 + 16) throw Ec1Exception("length")
         val userLen = ((buf[0].toInt() and 255) shl 8) or (buf[1].toInt() and 255)
+        if (userLen < 1 || userLen > 80 || 2 + userLen + 2 > buf.size) throw Ec1Exception("length")
         val deviceAt = 2 + userLen
         val deviceLen = ((buf[deviceAt].toInt() and 255) shl 8) or (buf[deviceAt + 1].toInt() and 255)
         val headLen = 2 + userLen + 2 + deviceLen + 8 + 1
+        if (deviceLen < 1 || deviceLen > 80 || headLen + 24 + 16 > buf.size) throw Ec1Exception("length")
         val deviceId = String(buf, deviceAt + 2, deviceLen, Charsets.UTF_8)
         return Inner(buf.copyOfRange(0, headLen), buf.copyOfRange(headLen, headLen + 24), buf.copyOfRange(headLen + 24, buf.size), deviceId)
+    }
+
+    fun sealFile(bytes: ByteArray, mime: String, aad: String): Pair<ByteArray, String> {
+        val raw = ByteArray(32).also { random.nextBytes(it) }
+        val nonce = ByteArray(12).also { random.nextBytes(it) }
+        val key = hkdf(raw, nonce, "commons-ec1-v2-file\u0000$aad".toByteArray(), 32)
+        val ct = aes(key, nonce, bytes, "$aad\u0000$mime".toByteArray(), true)
+        return (nonce + ct) to b64(raw)
+    }
+
+    fun openFile(packed: ByteArray, keyB64: String, mime: String, aad: String): ByteArray {
+        if (packed.size < 12 + 16) throw Ec1Exception("auth")
+        val nonce = packed.copyOfRange(0, 12)
+        val key = hkdf(unb64(keyB64), nonce, "commons-ec1-v2-file\u0000$aad".toByteArray(), 32)
+        return aes(key, nonce, packed.copyOfRange(12, packed.size), "$aad\u0000$mime".toByteArray(), false)
     }
 
     private fun pad(plain: ByteArray): ByteArray {

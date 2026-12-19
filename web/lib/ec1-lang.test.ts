@@ -16,6 +16,9 @@ test('encryption system modules seal and open a message', async () => {
   const alice = await execEc1('declare-identity', { actor: 'alice' });
   const bob = await execEc1('declare-identity', { actor: 'bob' });
   assert.ok(alice.bundle && bob.bundle);
+  assert.equal(alice.packet, undefined);
+  const again = await execEc1('declare-identity', { actor: 'alice' });
+  assert.equal(again.deviceId, alice.deviceId);
   const room = `lang-${crypto.randomUUID()}`;
   const established = await execEc1('establish-epoch', { room, epoch: 1, members: [alice.bundle, bob.bundle] });
   const wrap = established.wraps?.find((item) => item.deviceId === alice.deviceId);

@@ -506,6 +506,7 @@ export const SCHEMA: string[] = [
     epoch INTEGER NOT NULL,
     wrapper_id TEXT NOT NULL,
     wrapper_device TEXT NOT NULL,
+    member_devices TEXT NOT NULL DEFAULT '[]',
     created_at INTEGER NOT NULL,
     PRIMARY KEY (realm, room_id, epoch)
   )`,
