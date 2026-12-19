@@ -1416,8 +1416,7 @@ html[data-theme='dark'] .land-soon .wave { filter: invert(1); opacity: 0.28; }
 .hero, .land-legal { max-width: 720px; margin: 0 auto; padding: 48px 22px 80px; }
 .hero h1, .land-legal h1 { font-size: clamp(40px, 6vw, 64px); margin: 18px 0; letter-spacing: -0.045em; }
 .land-legal h1 { font-size: clamp(40px, 6vw, 64px); margin: 18px 0; }
-.land-legal p { max-width: 62ch; font-size: 17px; line-height: 1.55; color: #3a3834; }
-html[data-theme='dark'] .land-legal p { color: #d9d4cb; }
+.land-legal p { max-width: 62ch; font-size: 17px; line-height: 1.55; color: var(--ink); }
 
 @media (max-width: 860px) {
   .feature-grid { grid-template-columns: 1fr; gap: 22px; }
@@ -1576,7 +1575,9 @@ html[data-glass='ultra'] .chat-head,
 html[data-glass='ultra'] .inspector,
 html[data-glass='ultra'] .call-stage,
 html[data-glass='ultra'] .voice-dock,
-html[data-glass='ultra'] .studio {
+html[data-glass='ultra'] .studio,
+html[data-glass='ultra'] .oa-menu,
+html[data-glass='ultra'] .identity-card {
   backdrop-filter: blur(var(--frost-blur)) saturate(190%);
   -webkit-backdrop-filter: blur(var(--frost-blur)) saturate(190%);
 }
@@ -1592,7 +1593,10 @@ html[data-glass='save'] .inspector-scrim,
 html[data-glass='save'] .call-stage,
 html[data-glass='save'] .voice-dock,
 html[data-glass='save'] .studio,
-html[data-glass='save'] .voice-dock.speaking {
+html[data-glass='save'] .voice-dock.speaking,
+html[data-glass='save'] .oa-menu,
+html[data-glass='save'] .identity-card,
+html[data-glass='save'] .identity-scrim {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -1605,7 +1609,9 @@ html[data-glass='save'] .inspector,
 html[data-glass='save'] .mode-capsule,
 html[data-glass='save'] .call-stage,
 html[data-glass='save'] .voice-dock,
-html[data-glass='save'] .studio {
+html[data-glass='save'] .studio,
+html[data-glass='save'] .oa-menu,
+html[data-glass='save'] .identity-card {
   background: color-mix(in srgb, var(--surface) 94%, var(--ambient));
 }
 html[data-glass='save'] .voice-dock,
@@ -1818,3 +1824,57 @@ html[data-glass='save'] .msg.show-reacts .reacts {
 .lightbox img { max-width: min(92vw, 960px); max-height: 78vh; border-radius: 18px; }
 .md h3 { margin: 0 0 6px; font-size: 16px; }
 .inspector textarea { min-height: 72px; width: 100%; resize: vertical; border-radius: 12px; padding: 8px; background: color-mix(in srgb, var(--ink) 4%, transparent); color: var(--ink); border: 0; }
+.scan-video { width: 100%; border-radius: 20px; background: var(--ink); }
+.oa-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--on-ink);
+  font-size: 11px;
+  vertical-align: 1px;
+}
+.oa-mode { display: block; font-style: normal; font-size: 12px; color: var(--mute); }
+.oa-dock { margin: 0 12px 8px; }
+.oa-menu-toggle { font-size: 13px; color: var(--mute); margin-bottom: 8px; }
+.oa-menu {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+  border-radius: 22px;
+}
+.oa-menu button {
+  min-height: 64px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  font-size: 12px;
+  font-weight: 550;
+  padding: 8px;
+}
+.identity-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  background: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+.identity-card { width: min(420px, 100%); border-radius: 28px; padding: 22px; }
+.fp { font-variant-numeric: tabular-nums; letter-spacing: 0.04em; word-break: break-all; }
+.verify-track { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; padding: 0; }
+.verify-track li {
+  list-style: none;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--glass-fill);
+  border: 1px solid var(--glass-edge);
+  color: var(--mute);
+}
+.verify-track li.on { color: var(--ink); }
+.admin-json { white-space: pre-wrap; font-size: 13px; font-family: var(--font); }

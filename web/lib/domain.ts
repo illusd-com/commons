@@ -6,6 +6,7 @@ import { createMediaStore, assertUpload, makeThumb, normalizeImage, sniff, type 
 import { isRtcKind, payloadText, presencePeers, readPayload, RTC_STALE_MS, visibleSignals, type SignalRow } from './rtc';
 import { containsLink, isPublicHttpUrl, maskText, mentionsOf, messageLimits, precheckText, rateLimit, sanitizePreview } from './safety';
 import { normalizeLocale, t as tr } from './i18n';
+import { assertHandleFree, officialForRoom } from './official';
 import { HttpError, type Actor, type Env, type Realm } from './types';
 
 export type Bag = {
@@ -323,8 +324,6 @@ export async function getMe(bag: Bag) {
   };
 }
 
-const HANDLE = /^[a-z0-9_]{3,20}$/;
-
 export async function patchMe(bag: Bag, body: Row) {
   const prof = await requireProfile(bag);
   const realm = bag.actor.realm;
@@ -341,13 +340,7 @@ export async function patchMe(bag: Bag, body: Row) {
   }
   if (typeof body.handle === 'string') {
     const handle = body.handle.trim().toLowerCase();
-    if (!HANDLE.test(handle)) throw new HttpError(400, 'invalid');
-    const taken = await one(bag.db, `SELECT 1 AS x FROM profiles WHERE realm = ? AND lower(handle) = ? AND identity_id != ?`, [
-      realm,
-      handle,
-      bag.actor.identityId,
-    ]);
-    if (taken) throw new HttpError(409, 'taken');
+    await assertHandleFree(bag.db, realm, bag.actor.identityId, handle);
     set('handle', handle);
   }
   if (typeof body.bio === 'string') set('bio', body.bio.slice(0, 160));
@@ -861,7 +854,9 @@ export async function listChats(bag: Bag) {
     );
     let title = roomName(room.name ? s(room.name) : null, locale) || '';
     let peer: ReturnType<typeof publicProfile> | null = null;
-    if (s(room.type) === 'dm' && room.dm_key) {
+    const official = await officialForRoom(bag.db, realm, room.dm_key ? s(room.dm_key) : null);
+    if (official) title = official.name;
+    if (!official && s(room.type) === 'dm' && room.dm_key) {
       const other = s(room.dm_key).split('|').find((x) => x !== id) || '';
       const p = other ? await profile(bag.db, realm, other) : null;
       if (p) {
@@ -900,6 +895,7 @@ export async function listChats(bag: Bag) {
         : null,
       unread: n(unreadRow?.n),
       lastMessageAt: room.last_message_at ? n(room.last_message_at) : n(room.created_at),
+      official,
     });
   }
   chats.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastMessageAt - a.lastMessageAt);

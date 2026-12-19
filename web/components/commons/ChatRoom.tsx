@@ -6,6 +6,7 @@ import { ApiError, api } from './api';
 import { CallStage, useCall } from './CallSession';
 import { Icon, IconButton, IconLink } from './Icon';
 import { setAmbient } from './glassTheme';
+import { IdentityCard, modeKey, badgeKey, type OfficialCard } from './IdentityCard';
 import { Inspector } from './Inspector';
 import { StickerStudio } from './StickerStudio';
 import { uploadImage, useLocale } from './useCommons';
@@ -152,6 +153,9 @@ export function ChatRoom({ id }: { id: string }) {
   const [pollOpts, setPollOpts] = useState('');
   const [pollMulti, setPollMulti] = useState(false);
   const [pollAnon, setPollAnon] = useState(false);
+  const [official, setOfficial] = useState<OfficialCard | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
   const deviceRef = useRef('');
   const privRef = useRef<CryptoKey | null>(null);
   const secretRef = useRef<Uint8Array | null>(null);
@@ -265,7 +269,7 @@ export function ChatRoom({ id }: { id: string }) {
       setMe(m.identity.id);
       void refreshSecret(m.identity.id);
     });
-    void api<{ chats: { id: string; title: string; communityId?: string | null; peer?: { statusMessage?: string } | null; ec1?: boolean; ec1Epoch?: number; slowModeSec?: number; readReceipts?: boolean | null }[] }>('/api/v1/chats').then((d) => {
+    void api<{ chats: { id: string; title: string; communityId?: string | null; peer?: { statusMessage?: string } | null; ec1?: boolean; ec1Epoch?: number; slowModeSec?: number; readReceipts?: boolean | null; official?: OfficialCard | null }[] }>('/api/v1/chats').then((d) => {
       const chat = d.chats.find((c) => c.id === id);
       if (!chat) return;
       setTitle(chat.title);
@@ -273,6 +277,7 @@ export function ChatRoom({ id }: { id: string }) {
       setCommunityId(chat.communityId || null);
       setSlow(chat.slowModeSec || 0);
       setReadMode(chat.readReceipts ?? null);
+      setOfficial(chat.official || null);
     }).catch(() => undefined);
     void load();
     void api<{ packs: { stickers: { id: string; src: string }[] }[] }>('/api/v1/stickers').then((d) => setStickers(d.packs.flatMap((p) => p.stickers)));
@@ -470,8 +475,8 @@ export function ChatRoom({ id }: { id: string }) {
           <div className="who">
             <span className="avatar sm" aria-hidden>{initial}</span>
             <span>
-              <strong>{title || t('tabs.chats')}</strong>
-              <em>{ec1On ? <span className="ec1-lock"><Icon name="lock" size={12} />{t('chat.locked')}</span> : status}</em>
+              <strong>{title || t('tabs.chats')}{official && badgeKey(official) ? <button type="button" className="oa-badge" aria-label={t(badgeKey(official))} onClick={() => setCardOpen(true)}>✓</button> : null}</strong>
+              <em>{official ? <span className="oa-mode">{t(modeKey(official.encryptionMode))}</span> : ec1On ? <span className="ec1-lock"><Icon name="lock" size={12} />{t('chat.locked')}</span> : status}</em>
             </span>
           </div>
         )}
@@ -556,6 +561,24 @@ export function ChatRoom({ id }: { id: string }) {
           <IconButton label={t('common.close')} onClick={() => setReply(null)}><Icon name="close" size={18} /></IconButton>
         </div>
       ) : null}
+      {official ? (
+        <div className="oa-dock">
+          <button type="button" className="oa-menu-toggle" onClick={() => setMenuOpen((v) => !v)} aria-expanded={menuOpen}>{t('oa.menu')}</button>
+          {menuOpen ? (
+            <div className="oa-menu glass">
+              {(official.menu || []).map((btn) => (
+                <button key={btn.id} type="button" onClick={() => {
+                  if (btn.action === 'announcements') location.href = `/official/${official.handle}`;
+                  else if (btn.action === 'website' && (btn.url || official.website)) window.open(btn.url || official.website || '', '_blank', 'noopener');
+                  else if (btn.action === 'support') setText((cur) => cur || `${t('oa.menuSupport')} `);
+                  else setCardOpen(true);
+                }}>{btn.label || t(btn.action === 'announcements' ? 'oa.menuAnnouncements' : btn.action === 'website' ? 'oa.menuWebsite' : btn.action === 'support' ? 'oa.menuSupport' : 'oa.menuInfo')}</button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {cardOpen && official ? <IdentityCard account={official} t={t} onClose={() => setCardOpen(false)} /> : null}
       <div className="composer-dock">
         {attach && !stickersOpen ? (
           <div className="attach-sheet glass">

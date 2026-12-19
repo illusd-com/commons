@@ -18,7 +18,7 @@ export default function Onboarding() {
   useEffect(() => { if (status === 'out') router.replace('/'); }, [status, router]);
   if (status !== 'in') return null;
   return (
-    <main className="hero">
+    <main className="hero glass">
       <h1>{t('onboarding.title')}</h1>
       <form className="stack" onSubmit={async (e) => {
         e.preventDefault();

@@ -15,7 +15,7 @@ export default function Add({ params }: { params: Promise<{ token: string }> }) 
   }, [token, status]);
   if (status !== 'in') return null;
   return (
-    <main className="hero">
+    <main className="hero glass">
       <h1>{t('friends.add')}</h1>
       {error ? <p>{error}</p> : null}
       {info?.profile ? <p>{info.profile.displayName} @{info.profile.handle}</p> : null}

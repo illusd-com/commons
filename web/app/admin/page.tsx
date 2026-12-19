@@ -32,11 +32,20 @@ export default function Admin() {
         <>
           <div className="row">
             <label>{t('admin.realm')}<select value={realm} onChange={(e) => setRealm(e.target.value)}><option value="commons">commons</option><option value="splinklez">splinklez</option></select></label>
-            {['reports', 'requests', 'audit', 'bans', 'mutes'].map((s) => <button key={s} className="btn" onClick={() => setScope(s)}>{t(`admin.${s === 'bans' || s === 'mutes' ? 'reports' : s}`)}</button>)}
+            {['reports', 'requests', 'audit', 'bans', 'mutes', 'verify'].map((s) => <button key={s} className={scope === s ? 'btn primary' : 'btn'} onClick={() => setScope(s)}>{t(s === 'verify' ? 'admin.verify' : `admin.${s === 'bans' || s === 'mutes' ? 'reports' : s}`)}</button>)}
           </div>
           {rows.map((row, i) => (
             <article className="card" key={String(row.id || i)}>
-              <pre style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{JSON.stringify(row, null, 2)}</pre>
+              <pre className="admin-json">{JSON.stringify(row, null, 2)}</pre>
+              {scope === 'verify' ? (
+                <div className="row">
+                  <button className="btn" onClick={() => api(`/api/v1/moderation?realm=${realm}`, { method: 'POST', body: JSON.stringify({ action: 'verify_advance', verificationId: row.id }) }).then(() => location.reload())}>{t('admin.advance')}</button>
+                  <button className="btn primary" onClick={() => api(`/api/v1/moderation?realm=${realm}`, { method: 'POST', body: JSON.stringify({ action: 'verify_approve', verificationId: row.id }) }).then(() => location.reload())}>{t('admin.approve')}</button>
+                  <button className="btn" onClick={() => { const reason = window.prompt(t('verify.reason')); if (reason) void api(`/api/v1/moderation?realm=${realm}`, { method: 'POST', body: JSON.stringify({ action: 'verify_reject', verificationId: row.id, reason }) }).then(() => location.reload()); }}>{t('admin.reject')}</button>
+                  <button className="btn" onClick={() => api(`/api/v1/moderation?realm=${realm}`, { method: 'POST', body: JSON.stringify({ action: 'verify_freeze', verificationId: row.id }) }).then(() => location.reload())}>{t('admin.freeze')}</button>
+                  {row.accountId ? <button className="btn danger" onClick={() => api(`/api/v1/moderation?realm=${realm}`, { method: 'POST', body: JSON.stringify({ action: 'verify_circuit', accountId: row.accountId }) }).then(() => location.reload())}>{t('admin.circuit')}</button> : null}
+                </div>
+              ) : null}
               {scope === 'requests' ? (
                 <div className="row">
                   <button className="btn primary" onClick={() => api(`/api/v1/moderation?realm=${realm}`, { method: 'POST', body: JSON.stringify({ action: 'approve', requestId: row.id }) }).then(() => location.reload())}>{t('admin.approve')}</button>

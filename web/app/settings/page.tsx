@@ -46,6 +46,10 @@ export default function Settings() {
             <button key={item} className={glass === item ? 'btn primary' : 'btn'} onClick={() => { applyGlass(item); setGlass(item); }}>{t(`glass.${item}`)}</button>
           ))}
         </div>
+        <div className="row">
+          <a className="btn" href="/verify">{t('settings.verify')}</a>
+          <a className="btn" href="/official">{t('oa.directory')}</a>
+        </div>
         <h2>{t('settings.privacy')}</h2>
         <label className="field">{t('settings.whoCanAdd')}
           <select value={profile.whoCanAdd} onChange={(e) => patch({ whoCanAdd: e.target.value })}>

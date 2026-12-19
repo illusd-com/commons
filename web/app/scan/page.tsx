@@ -46,7 +46,7 @@ export default function Scan() {
       <IconLink href="/friends" label={t('common.back')}><Icon name="back" /></IconLink>
       <h1>{t('friends.scan')}</h1>
       {error ? <p className="muted">{error}</p> : null}
-      <video ref={video} playsInline muted style={{ width: '100%', borderRadius: 20, background: '#111' }} />
+      <video className="scan-video" ref={video} playsInline muted />
     </main>
   );
 }
