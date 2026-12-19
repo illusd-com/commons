@@ -49,7 +49,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -274,7 +273,7 @@ fun GlassTabBar(
     }
     LiquidGlass(
         modifier
-            .height(76.dp)
+            .height(64.dp)
             .pointerInput(labels.size) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -318,15 +317,18 @@ fun GlassTabBar(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val slot = maxWidth / labels.size
+            val pillShape = RoundedCornerShape(999.dp)
+            val pillFill = if (palette.dark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.88f)
+            val pillBorder = if (palette.dark) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.95f)
             Box(
                 Modifier
-                    .padding(vertical = 6.dp)
-                    .offset(x = slot * slide.value + 6.dp)
-                    .width((slot - 12.dp).coerceAtLeast(48.dp))
+                    .padding(4.dp)
+                    .offset(x = slot * slide.value)
+                    .width((slot - 8.dp).coerceAtLeast(40.dp))
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.88f), Color.White.copy(alpha = 0.55f))))
-                    .border(1.dp, Color.White.copy(alpha = 0.95f), RoundedCornerShape(999.dp)),
+                    .clip(pillShape)
+                    .background(pillFill)
+                    .border(1.dp, pillBorder, pillShape),
             )
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 labels.forEachIndexed { i, label ->

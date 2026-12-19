@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -19,6 +20,9 @@ import androidx.compose.ui.unit.dp
  * Native stand-in for the liquid-glass WebGL shader: rounded-rect SDF, an inward bend
  * that strengthens at the rim, and a fresnel edge light. API 33+ uses AGSL. API 31–32
  * blurs. Older devices keep a translucent fill.
+ *
+ * The shader and blur run only on the backdrop layer so foreground children (the
+ * sliding pill, icons, and labels) stay sharp.
  */
 private const val GLASS = """
 uniform shader content;
@@ -63,24 +67,27 @@ fun LiquidGlass(modifier: Modifier = Modifier, content: @Composable () -> Unit) 
         Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.40f)))
     }
     val edge = if (dark) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.85f)
-    Box(
-        modifier
-            .clip(shape)
-            .background(fill)
-            .border(1.dp, edge, shape)
-            .graphicsLayer {
-                if (Build.VERSION.SDK_INT >= 33) {
-                    val shader = RuntimeShader(GLASS)
-                    shader.setFloatUniform("size", size.width, size.height)
-                    shader.setFloatUniform("radius", size.height / 2f)
-                    renderEffect = android.graphics.RenderEffect
-                        .createRuntimeShaderEffect(shader, "content")
-                        .asComposeRenderEffect()
-                } else if (Build.VERSION.SDK_INT >= 31) {
-                    renderEffect = android.graphics.RenderEffect
-                        .createBlurEffect(18f, 18f, android.graphics.Shader.TileMode.CLAMP)
-                        .asComposeRenderEffect()
-                }
-            },
-    ) { content() }
+    Box(modifier.clip(shape)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(fill)
+                .border(1.dp, edge, shape)
+                .graphicsLayer {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        val shader = RuntimeShader(GLASS)
+                        shader.setFloatUniform("size", size.width, size.height)
+                        shader.setFloatUniform("radius", size.height / 2f)
+                        renderEffect = android.graphics.RenderEffect
+                            .createRuntimeShaderEffect(shader, "content")
+                            .asComposeRenderEffect()
+                    } else if (Build.VERSION.SDK_INT >= 31) {
+                        renderEffect = android.graphics.RenderEffect
+                            .createBlurEffect(18f, 18f, android.graphics.Shader.TileMode.CLAMP)
+                            .asComposeRenderEffect()
+                    }
+                },
+        )
+        content()
+    }
 }

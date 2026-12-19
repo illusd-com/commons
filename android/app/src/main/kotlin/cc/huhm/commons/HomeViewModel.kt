@@ -6,8 +6,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -37,13 +35,18 @@ class HomeViewModel : ViewModel() {
 
     private var started = false
 
+    fun seedMe(next: JSONObject) {
+        me = next
+        loading = false
+    }
+
     fun load(api: Api) {
         if (started && me != null) {
             refreshMe(api)
             return
         }
         started = true
-        viewModelScope.launch { refresh(api) }
+        refresh(api)
     }
 
     fun refreshMe(api: Api) {
@@ -96,43 +99,42 @@ class HomeViewModel : ViewModel() {
         loading = true
     }
 
-    private suspend fun refresh(api: Api) {
-        loading = me == null
-        val result = withContext(Dispatchers.IO) {
-            coroutineScope {
-                val meJob = async { runCatching { api.get("/api/v1/me") } }
-                val chatsJob = async { runCatching { api.get("/api/v1/chats") } }
-                val friendsJob = async { runCatching { api.get("/api/v1/friends") } }
-                val communitiesJob = async { runCatching { api.get("/api/v1/communities") } }
-                val discoverJob = async { runCatching { api.get("/api/v1/discover") } }
-                HomeLoad(
-                    meJob.await().getOrNull(),
-                    chatsJob.await().getOrNull(),
-                    friendsJob.await().getOrNull(),
-                    communitiesJob.await().getOrNull(),
-                    discoverJob.await().getOrNull(),
-                )
+    private fun refresh(api: Api) {
+        if (me == null) loading = true
+        var pendingCore = 2
+        fun coreDone() {
+            pendingCore -= 1
+            if (pendingCore <= 0) loading = false
+        }
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) { runCatching { api.get("/api/v1/me") }.getOrNull() }
+            if (next != null) {
+                me = next
+                loading = false
             }
+            coreDone()
         }
-        result.me?.let { me = it }
-        result.chats?.let { chats = it.arr("chats") }
-        result.friends?.let {
-            friends = it.arr("friends")
-            requests = it.arr("requests")
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) { runCatching { api.get("/api/v1/chats") }.getOrNull() }
+            if (next != null) {
+                chats = next.arr("chats")
+                loading = false
+            }
+            coreDone()
         }
-        result.communities?.let { communities = it.arr("mine") }
-        result.discover?.let {
-            discover = it.arr("communities")
-            people = it.arr("people")
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) { runCatching { api.get("/api/v1/friends") }.getOrNull() } ?: return@launch
+            friends = next.arr("friends")
+            requests = next.arr("requests")
         }
-        loading = false
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) { runCatching { api.get("/api/v1/communities").arr("mine") }.getOrNull() }
+            if (next != null) communities = next
+        }
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) { runCatching { api.get("/api/v1/discover") }.getOrNull() } ?: return@launch
+            discover = next.arr("communities")
+            people = next.arr("people")
+        }
     }
 }
-
-private data class HomeLoad(
-    val me: JSONObject?,
-    val chats: JSONObject?,
-    val friends: JSONObject?,
-    val communities: JSONObject?,
-    val discover: JSONObject?,
-)
