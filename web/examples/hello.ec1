@@ -1,0 +1,14 @@
+※ Hard .ec1 program. Uppercase keywords, sigils, BEGIN/END, and semicolons are mandatory.
+EC1/V2 MODULE HELLO EDITION 2
+INPUT @actor USER-ID
+INPUT #room ROOM-ID
+INPUT %epoch EPOCH-NO
+INPUT $plain UTF8-TEXT
+BEGIN
+  DECLARE-IDENTITY @actor ;
+  REQUIRE-SESSION #room %epoch ;
+  SEAL-MESSAGE #room %epoch @actor $plain ;
+  BIND $packet : PACKET <- SEAL-MESSAGE ;
+  OPEN-MESSAGE #room %epoch $packet ;
+  EMIT $plain ;
+END

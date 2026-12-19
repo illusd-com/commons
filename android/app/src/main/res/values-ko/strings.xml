@@ -68,6 +68,7 @@
   <string name="chats_sticker">스티커</string>
   <string name="chats_voice">음성 메시지</string>
   <string name="chats_recalled">메시지를 취소했습니다</string>
+  <string name="chats_encrypted">이 메시지는 암호화되어 있습니다</string>
   <string name="chat_placeholder">메시지</string>
   <string name="chat_reply">답장</string>
   <string name="chat_react">반응</string>

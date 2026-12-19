@@ -68,6 +68,7 @@
   <string name="chats_sticker">Sticker</string>
   <string name="chats_voice">Voice message</string>
   <string name="chats_recalled">recalled a message</string>
+  <string name="chats_encrypted">This message is encrypted</string>
   <string name="chat_placeholder">Message</string>
   <string name="chat_reply">Reply</string>
   <string name="chat_react">React</string>

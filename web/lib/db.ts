@@ -65,6 +65,7 @@ async function migrateSchema(db: Client): Promise<void> {
     ['sessions', 'last_seen_at', 'ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER'],
     ['rooms', 'ec1', 'ALTER TABLE rooms ADD COLUMN ec1 INTEGER NOT NULL DEFAULT 0'],
     ['rooms', 'ec1_epoch', 'ALTER TABLE rooms ADD COLUMN ec1_epoch INTEGER NOT NULL DEFAULT 0'],
+    ['ec1_epochs', 'member_devices', "ALTER TABLE ec1_epochs ADD COLUMN member_devices TEXT NOT NULL DEFAULT '[]'"],
     ['messages', 'expires_at', 'ALTER TABLE messages ADD COLUMN expires_at INTEGER'],
     ['messages', 'thread_only', 'ALTER TABLE messages ADD COLUMN thread_only INTEGER NOT NULL DEFAULT 0'],
     ['room_members', 'read_receipts', 'ALTER TABLE room_members ADD COLUMN read_receipts INTEGER'],

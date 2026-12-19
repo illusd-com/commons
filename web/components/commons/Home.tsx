@@ -197,7 +197,7 @@ export function Home({ initial }: { initial: string }) {
               <span className="avatar" style={{ background: tone(chat.title) }}>{chat.title.slice(0, 1)}</span>
               <span style={{ minWidth: 0 }}>
                 <strong>{chat.title}</strong>
-                <span className="preview">{chat.draft ? `${t('chats.draft')}: ${chat.draft}` : chat.lastMessage?.body || t(`chats.${chat.lastMessage?.kind || 'photo'}`)}</span>
+                <span className="preview">{chat.draft ? (chat.draft.startsWith('ec1d:') ? t('chats.draft') : `${t('chats.draft')}: ${chat.draft}`) : chat.lastMessage?.body || t(`chats.${chat.lastMessage?.kind || 'photo'}`)}</span>
               </span>
               <span className="chat-meta">
                 <span>{chat.lastMessage ? when(chat.lastMessage.createdAt, locale) : ''}</span>

@@ -68,6 +68,7 @@
   <string name="chats_sticker">スタンプ</string>
   <string name="chats_voice">音声メッセージ</string>
   <string name="chats_recalled">メッセージを取り消しました</string>
+  <string name="chats_encrypted">このメッセージは暗号化されています</string>
   <string name="chat_placeholder">メッセージ</string>
   <string name="chat_reply">返信</string>
   <string name="chat_react">リアクション</string>

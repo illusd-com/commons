@@ -8,10 +8,14 @@
     "start": "next start -H 0.0.0.0 -p ${PORT:-3000}",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test lib/**/*.test.ts"
+    "test": "tsx --test --test-concurrency=1 lib/**/*.test.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.15.15",
+    "@noble/ciphers": "2.5.0",
+    "@noble/curves": "2.5.1",
+    "@noble/hashes": "2.5.1",
+    "@noble/post-quantum": "0.8.0",
     "@vercel/blob": "2.4.0",
     "jose": "^6.1.0",
     "jsqr": "^1.4.0",
@@ -33,6 +37,7 @@
     "@types/web-push": "^3.6.4",
     "eslint": "^9.39.1",
     "eslint-config-next": "^15.5.29",
+    "fake-indexeddb": "6.2.5",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3"
   },

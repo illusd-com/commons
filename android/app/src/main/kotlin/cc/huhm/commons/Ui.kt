@@ -479,6 +479,8 @@ private fun Chat(nav: NavHostController, id: String) {
     var roomMenu by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf("") }
+    var ec1On by remember { mutableStateOf(false) }
+    var ec1Epoch by remember { mutableStateOf(0) }
     var hits by remember { mutableStateOf<List<JSONObject>?>(null) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var speed by remember { mutableFloatStateOf(1f) }
@@ -488,26 +490,40 @@ private fun Chat(nav: NavHostController, id: String) {
     val ready = text.isNotBlank()
     val swap = animateFloatAsState(if (ready) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 420f), label = "send")
     suspend fun reload() {
-        messages = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/rooms/$id/messages").arr("messages") }
+        messages = withContext(Dispatchers.IO) {
+            val rows = context.commonsApp.api.get("/api/v1/rooms/$id/messages").arr("messages")
+            if (ec1On && meId.isNotBlank()) runCatching { Ec1Session.open(context, id, meId) }
+            Ec1Session.reveal(context, rows, id, ec1Epoch, ec1On)
+        }
     }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             withContext(Dispatchers.IO) {
                 val ids = org.json.JSONArray()
+                val files = org.json.JSONArray()
                 uris.forEach { uri ->
                     val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@forEach
                     val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@forEach
                     val max = maxOf(bmp.width, bmp.height).toFloat()
                     val scaled = if (max > 1280f) Bitmap.createScaledBitmap(bmp, (bmp.width * 1280f / max).toInt(), (bmp.height * 1280f / max).toInt(), true) else bmp
                     val bytes = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
-                    ids.put(uploadBytes(context, "image", "image/jpeg", bytes))
+                    if (ec1On) {
+                        val sealed = Ec1Session.sealAndUpload(context, bytes, "image/jpeg", id, ec1Epoch)
+                        files.put(sealed)
+                        ids.put(sealed.getString("mediaId"))
+                    } else ids.put(uploadBytes(context, "image", "image/jpeg", bytes))
                 }
                 if (ids.length() > 0) {
-                    context.commonsApp.api.post(
-                        "/api/v1/rooms/$id/messages",
-                        JSONObject().put("kind", "image").put("mediaIds", ids).put("body", "").put("clientMsgId", java.util.UUID.randomUUID().toString()),
-                    )
+                    if (ec1On) {
+                        val seq = (messages.maxOfOrNull { it.optInt("seq") } ?: 0) + 1
+                        Ec1Session.sendPayload(context, id, meId, ec1Epoch, JSONObject().put("t", "image").put("body", "").put("files", files), seq, null, List(ids.length()) { ids.getString(it) })
+                    } else {
+                        context.commonsApp.api.post(
+                            "/api/v1/rooms/$id/messages",
+                            JSONObject().put("kind", "image").put("mediaIds", ids).put("body", "").put("clientMsgId", java.util.UUID.randomUUID().toString()),
+                        )
+                    }
                 }
             }
             reload()
@@ -520,6 +536,9 @@ private fun Chat(nav: NavHostController, id: String) {
     LaunchedEffect(id) {
         val api = context.commonsApp.api
         meId = withContext(Dispatchers.IO) { api.get("/api/v1/me").optJSONObject("identity")?.optString("id").orEmpty() }
+        val session = withContext(Dispatchers.IO) { runCatching { Ec1Session.open(context, id, meId) }.getOrDefault(false to 0) }
+        ec1On = session.first
+        ec1Epoch = session.second
         val chat = withContext(Dispatchers.IO) { api.get("/api/v1/chats").arr("chats").find { it.optString("id") == id } }
         title = chat?.optString("title").orEmpty()
         communityId = chat?.optString("communityId").orEmpty()
@@ -536,14 +555,31 @@ private fun Chat(nav: NavHostController, id: String) {
                 if (seen > 0L && System.currentTimeMillis() - seen < 300_000L) context.tr("chat.online") else ""
             }
         }
-        messages = withContext(Dispatchers.IO) { api.get("/api/v1/rooms/$id/messages").arr("messages") }
+        messages = withContext(Dispatchers.IO) {
+            Ec1Session.reveal(context, api.get("/api/v1/rooms/$id/messages").arr("messages"), id, session.second, session.first)
+        }
         stickers = withContext(Dispatchers.IO) { loadStickers(context) }
     }
     LaunchedEffect(messages) {
         val ids = messages.flatMap { it.mediaIds() }.distinct()
         mediaUrls = withContext(Dispatchers.IO) {
             ids.associateWith { media ->
-                runCatching { context.commonsApp.api.get("/api/v1/media/$media").optString("url") }.getOrDefault("")
+                runCatching {
+                    val url = context.commonsApp.api.get("/api/v1/media/$media").optString("url")
+                    val file = messages.firstNotNullOfOrNull { msg ->
+                        msg.optJSONArray("ec1Files")?.let { files ->
+                            (0 until files.length()).map { files.getJSONObject(it) }.find { it.optString("mediaId") == media }
+                        }
+                    }
+                    if (file == null || url.isBlank()) url
+                    else {
+                        val packed = java.net.URL(if (url.startsWith("http")) url else context.commonsApp.api.base + url).readBytes()
+                        val plain = Ec1.openFile(packed, file.getString("key"), file.optString("mime").ifBlank { "application/octet-stream" }, "$id|$ec1Epoch")
+                        val out = java.io.File(context.cacheDir, "ec1-$media")
+                        out.writeBytes(plain)
+                        out.toURI().toString()
+                    }
+                }.getOrDefault("")
             }.filterValues { it.isNotBlank() }
         }
     }
@@ -614,10 +650,15 @@ private fun Chat(nav: NavHostController, id: String) {
             StickerSheet(stickers, onPick = { sticker ->
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        context.commonsApp.api.post(
-                            "/api/v1/rooms/$id/messages",
-                            JSONObject().put("kind", "sticker").put("stickerId", sticker.getString("id")).put("body", "").put("clientMsgId", java.util.UUID.randomUUID().toString()),
-                        )
+                        if (ec1On) {
+                            val seq = (messages.maxOfOrNull { it.optInt("seq") } ?: 0) + 1
+                            Ec1Session.sendPayload(context, id, meId, ec1Epoch, JSONObject().put("t", "sticker").put("body", "").put("stickerId", sticker.getString("id")), seq, null, emptyList())
+                        } else {
+                            context.commonsApp.api.post(
+                                "/api/v1/rooms/$id/messages",
+                                JSONObject().put("kind", "sticker").put("stickerId", sticker.getString("id")).put("body", "").put("clientMsgId", java.util.UUID.randomUUID().toString()),
+                            )
+                        }
                     }
                     stickersOpen = false
                     attach = false
@@ -667,7 +708,13 @@ private fun Chat(nav: NavHostController, id: String) {
                             recorder = null
                             scope.launch {
                                 val bytes = withContext(Dispatchers.IO) { stopVoice(context, rec) }
-                                if (bytes != null) withContext(Dispatchers.IO) { sendBytes(context, id, "voice", "audio/mp4", bytes) }
+                                if (bytes != null) withContext(Dispatchers.IO) {
+                                    if (ec1On) {
+                                        val sealed = Ec1Session.sealAndUpload(context, bytes, "audio/mp4", id, ec1Epoch)
+                                        val seq = (messages.maxOfOrNull { it.optInt("seq") } ?: 0) + 1
+                                        Ec1Session.sendPayload(context, id, meId, ec1Epoch, JSONObject().put("t", "voice").put("body", "").put("files", org.json.JSONArray().put(sealed)), seq, null, listOf(sealed.getString("mediaId")))
+                                    } else sendBytes(context, id, "voice", "audio/mp4", bytes)
+                                }
                                 reload()
                             }
                         } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -683,9 +730,14 @@ private fun Chat(nav: NavHostController, id: String) {
                     replyTo = null
                     scope.launch {
                         withContext(Dispatchers.IO) {
-                            val payload = JSONObject().put("kind", "text").put("body", body).put("clientMsgId", java.util.UUID.randomUUID().toString())
-                            if (reply != null) payload.put("replyTo", reply)
-                            context.commonsApp.api.post("/api/v1/rooms/$id/messages", payload)
+                            if (ec1On) {
+                                val seq = (messages.maxOfOrNull { it.optInt("seq") } ?: 0) + 1
+                                Ec1Session.sendText(context, id, meId, ec1Epoch, body, seq, reply)
+                            } else {
+                                val payload = JSONObject().put("kind", "text").put("body", body).put("clientMsgId", java.util.UUID.randomUUID().toString())
+                                if (reply != null) payload.put("replyTo", reply)
+                                context.commonsApp.api.post("/api/v1/rooms/$id/messages", payload)
+                            }
                         }
                         reload()
                     }
