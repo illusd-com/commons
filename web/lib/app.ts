@@ -101,6 +101,7 @@ import {
   storeUpload,
   touchSeen,
   verifyMediaSig,
+  viewProfile,
   votePoll,
   type Bag,
 } from './domain';
@@ -182,11 +183,15 @@ export function createApp(deps: AppDeps) {
   const nowFn = deps.now ?? Date.now;
   const store = makeStore(deps.db, deps.env);
   let ready: Promise<void> | null = null;
+  let housekeptAt = 0;
 
   async function boot() {
     ready ??= ensureSchema(deps.db);
     await ready;
-    await housekeeping(deps.db, nowFn());
+    const now = nowFn();
+    if (now - housekeptAt < 3600000) return;
+    housekeptAt = now;
+    await housekeeping(deps.db, now);
   }
 
   async function bagFor(actor: Actor, req: Request): Promise<Bag> {
@@ -301,14 +306,12 @@ export function createApp(deps: AppDeps) {
           ? null
           : await one<{ locale: string }>(deps.db, `SELECT locale FROM profiles WHERE realm = ? AND identity_id = ?`, [actor.realm, actor.identityId]);
         const locale = prof?.locale ? normalizeLocale(prof.locale) : localeGuess;
-        if (!actor.system) await touchSeen(deps.db, actor.realm, actor.identityId, now);
-        if (actor.sessionId) {
-          await run(deps.db, `UPDATE sessions SET last_seen_at = ? WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)`, [
-            now,
-            actor.sessionId,
-            now - 60000,
-          ]);
-        }
+        await Promise.all([
+          actor.system ? Promise.resolve() : touchSeen(deps.db, actor.realm, actor.identityId, now),
+          actor.sessionId
+            ? run(deps.db, `UPDATE sessions SET last_seen_at = ? WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)`, [now, actor.sessionId, now - 60000])
+            : Promise.resolve(),
+        ]);
         const bag = await bagFor(actor, req);
 
         if (parts[0] === 'media' && parts[2] === 'file' && req.method === 'GET') {
@@ -494,6 +497,7 @@ async function dispatch(bag: Bag, method: string, parts: string[], url: URL, bod
   if (a === 'me' && b === 'sessions' && method === 'GET') return listSessions(bag);
   if (a === 'me' && b === 'sessions' && c && method === 'DELETE') return revokeSession(bag, c);
   if (a === 'lookup' && method === 'GET') return lookupHandle(bag, url.searchParams.get('handle') || '');
+  if (a === 'profiles' && b && method === 'GET') return viewProfile(bag, decodeURIComponent(b));
   if (a === 'invite' && b && method === 'GET') return resolveInvite(bag, b);
   if (a === 'friends' && method === 'GET' && !b) return listFriends(bag);
   if (a === 'friends' && b === 'requests' && method === 'GET') return listFriends(bag);
@@ -569,7 +573,7 @@ async function dispatch(bag: Bag, method: string, parts: string[], url: URL, bod
     );
     return { requestId: id, status: 'pending' };
   }
-  if (a === 'discover' && method === 'GET') return discover(bag, url.searchParams.get('q') || '', url.searchParams.get('category') || '');
+  if (a === 'discover' && method === 'GET') return discover(bag, url.searchParams.get('q') || '', url.searchParams.get('category') || '', url.searchParams.get('people') || '');
   if (a === 'official') return routeOfficial(bag, method, parts, body);
   if (a === 'verify') return routeVerify(bag, method, parts, body);
   if (a === 'moderation' && method === 'POST' && typeof body.action === 'string' && body.action.startsWith('verify_')) return reviewVerification(bag, body);

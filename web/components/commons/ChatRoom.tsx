@@ -199,14 +199,16 @@ export function ChatRoom({ id }: { id: string }) {
   }
 
   async function load() {
-    const data = await api<{ messages: Msg[] }>(`/api/v1/rooms/${id}/messages`);
+    const [data, pollData] = await Promise.all([
+      api<{ messages: Msg[] }>(`/api/v1/rooms/${id}/messages`),
+      api<{ polls: Poll[] }>(`/api/v1/rooms/${id}/polls`).catch(() => ({ polls: [] as Poll[] })),
+    ]);
     rawRef.current = data.messages;
     const shownMsgs = await reveal(data.messages);
     setMsgs(shownMsgs);
+    setPolls(pollData.polls);
     const last = data.messages.at(-1);
     if (last) await api(`/api/v1/rooms/${id}/read`, { method: 'POST', body: JSON.stringify({ seq: last.seq }) });
-    const pollData = await api<{ polls: Poll[] }>(`/api/v1/rooms/${id}/polls`).catch(() => ({ polls: [] as Poll[] }));
-    setPolls(pollData.polls);
   }
 
   async function refreshSecret(userId: string) {
@@ -269,22 +271,19 @@ export function ChatRoom({ id }: { id: string }) {
       setMe(m.identity.id);
       void refreshSecret(m.identity.id);
     });
-    void api<{ chats: { id: string; title: string; communityId?: string | null; peer?: { statusMessage?: string } | null; ec1?: boolean; ec1Epoch?: number; slowModeSec?: number; readReceipts?: boolean | null; official?: OfficialCard | null }[] }>('/api/v1/chats').then((d) => {
-      const chat = d.chats.find((c) => c.id === id);
-      if (!chat) return;
-      setTitle(chat.title);
-      setStatus(chat.peer?.statusMessage || '');
-      setCommunityId(chat.communityId || null);
-      setSlow(chat.slowModeSec || 0);
-      setReadMode(chat.readReceipts ?? null);
-      setOfficial(chat.official || null);
+    void api<{ room: { name: string | null; communityId?: string | null; slowModeSec?: number; readReceipts?: boolean | null; official?: OfficialCard | null } }>(`/api/v1/rooms/${id}`).then((d) => {
+      setTitle(d.room.name || '');
+      setCommunityId(d.room.communityId || null);
+      setSlow(d.room.slowModeSec || 0);
+      setReadMode(d.room.readReceipts ?? null);
+      setOfficial(d.room.official || null);
     }).catch(() => undefined);
     void load();
     void api<{ packs: { stickers: { id: string; src: string }[] }[] }>('/api/v1/stickers').then((d) => setStickers(d.packs.flatMap((p) => p.stickers)));
     const ev = new EventSource('/api/v1/events');
     ev.addEventListener('message.new', () => void load());
     ev.addEventListener('message.changed', () => void load());
-    const poll = window.setInterval(() => void load(), 4000);
+    const poll = window.setInterval(() => void load(), 12000);
     return () => { ev.close(); window.clearInterval(poll); };
   }, [id]);
 
@@ -568,7 +567,7 @@ export function ChatRoom({ id }: { id: string }) {
             <div className="oa-menu glass">
               {(official.menu || []).map((btn) => (
                 <button key={btn.id} type="button" onClick={() => {
-                  if (btn.action === 'announcements') location.href = `/official/${official.handle}`;
+                  if (btn.action === 'announcements') location.href = `/u/${official.handle}`;
                   else if (btn.action === 'website' && (btn.url || official.website)) window.open(btn.url || official.website || '', '_blank', 'noopener');
                   else if (btn.action === 'support') setText((cur) => cur || `${t('oa.menuSupport')} `);
                   else setCardOpen(true);

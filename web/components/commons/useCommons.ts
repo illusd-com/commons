@@ -29,6 +29,11 @@ export type Me = {
     findById: boolean;
     findByQr: boolean;
     findByLink: boolean;
+    official?: boolean;
+    genesis?: boolean;
+    founder?: boolean;
+    fingerprint?: string | null;
+    badge?: string | null;
   } | null;
 };
 

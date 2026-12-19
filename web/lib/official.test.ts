@@ -74,6 +74,22 @@ test('registration rejects reserved and lookalike handles', async () => {
 test('genesis accounts resolve without review', async () => {
   const { db, app } = await setup();
   const user = await addUser(db, 'oa-reader', 'reader');
+  const commonsUser = await one<{ handle: string; genesis: number; official: number; fingerprint: string }>(
+    db,
+    `SELECT handle, genesis, official, fingerprint FROM profiles WHERE realm = 'commons' AND identity_id = 'genesis-commons'`,
+  );
+  assert.equal(commonsUser?.handle, 'commons');
+  assert.equal(Number(commonsUser?.genesis), 1);
+  assert.equal(Number(commonsUser?.official), 1);
+  assert.ok((commonsUser?.fingerprint || '').length > 8);
+  const ident = await one<{ genesis: number }>(db, `SELECT genesis FROM identities WHERE id = 'genesis-commons'`);
+  assert.equal(Number(ident?.genesis), 1);
+  const profile = await app.handle(auth(user.token, 'GET', '/api/v1/profiles/commons'));
+  assert.equal(profile.status, 200);
+  const profileBody = (await profile.json()) as { profile: { handle: string; genesis: boolean; official: boolean }; official: { account: { badge: string } } | null };
+  assert.equal(profileBody.profile.handle, 'commons');
+  assert.equal(profileBody.profile.genesis, true);
+  assert.equal(profileBody.official?.account.badge, 'genesis');
   const commons = await app.handle(auth(user.token, 'GET', '/api/v1/official/commons'));
   assert.equal(commons.status, 200);
   const commonsBody = (await commons.json()) as { account: { badge: string; founder: boolean; fingerprint: string; genesis: boolean }; posts: unknown[] };
@@ -93,17 +109,18 @@ test('broadcasts are delivered only to subscribers', async () => {
   const owner = await addUser(db, 'oa-owner', 'ownerx');
   const sub = await addUser(db, 'oa-sub', 'subx');
   const stranger = await addUser(db, 'oa-stranger', 'strx');
-  const created = await app.handle(auth(owner.token, 'POST', '/api/v1/official', { handle: 'townhall', displayName: 'Town Hall', encryptionMode: 'team' }));
+  const created = await app.handle(auth(owner.token, 'POST', '/api/v1/official', { displayName: 'Town Hall', encryptionMode: 'team' }));
   assert.equal(created.status, 200);
-  assert.equal((await app.handle(auth(sub.token, 'POST', '/api/v1/official/townhall/follow', {}))).status, 200);
-  const opened = await app.handle(auth(stranger.token, 'POST', '/api/v1/official/townhall/chat', {}));
+  assert.equal(((await created.json()) as { handle: string }).handle, 'ownerx');
+  assert.equal((await app.handle(auth(sub.token, 'POST', '/api/v1/official/ownerx/follow', {}))).status, 200);
+  const opened = await app.handle(auth(stranger.token, 'POST', '/api/v1/official/ownerx/chat', {}));
   assert.equal(opened.status, 200);
   const strangerRoom = ((await opened.json()) as { roomId: string }).roomId;
-  const sent = await app.handle(auth(owner.token, 'POST', '/api/v1/official/townhall/broadcasts', { body: 'subscribers only' }));
+  const sent = await app.handle(auth(owner.token, 'POST', '/api/v1/official/ownerx/broadcasts', { body: 'subscribers only' }));
   assert.equal(sent.status, 200);
   assert.equal(((await sent.json()) as { delivered: number }).delivered, 1);
-  const subView = (await (await app.handle(auth(sub.token, 'GET', '/api/v1/official/townhall'))).json()) as { broadcasts: { body: string }[] };
-  const strangerView = (await (await app.handle(auth(stranger.token, 'GET', '/api/v1/official/townhall'))).json()) as { broadcasts: unknown[] };
+  const subView = (await (await app.handle(auth(sub.token, 'GET', '/api/v1/official/ownerx'))).json()) as { broadcasts: { body: string }[] };
+  const strangerView = (await (await app.handle(auth(stranger.token, 'GET', '/api/v1/official/ownerx'))).json()) as { broadcasts: unknown[] };
   assert.equal(subView.broadcasts.length, 1);
   assert.equal(subView.broadcasts[0]?.body, 'subscribers only');
   assert.equal(strangerView.broadcasts.length, 0);

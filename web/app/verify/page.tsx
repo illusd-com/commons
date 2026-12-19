@@ -52,7 +52,7 @@ export default function VerifyPage() {
   return (
     <main className="app-scroll">
       <IconLink href="/settings" label={t('common.back')}><Icon name="back" /></IconLink>
-      <div className="top"><h1>{t('verify.title')}</h1><a className="btn" href="/official">{t('oa.directory')}</a></div>
+      <div className="top"><h1>{t('verify.title')}</h1><a className="btn" href="/discover?people=official">{t('oa.directory')}</a></div>
       <div className="row">
         <button type="button" className={kind === 'personal' ? 'btn primary' : 'btn'} onClick={() => setKind('personal')}>{t('verify.personal')}</button>
         <button type="button" className={kind === 'team' ? 'btn primary' : 'btn'} onClick={() => setKind('team')}>{t('verify.team')}</button>

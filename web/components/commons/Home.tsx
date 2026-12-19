@@ -78,7 +78,8 @@ export function Home({ initial }: { initial: string }) {
   const [chats, setChats] = useState<Chat[] | null>(null);
   const [friends, setFriends] = useState<{ friends: Friend[]; requests: Request[] } | null>(null);
   const [communities, setCommunities] = useState<{ mine: Community[]; discover: Community[] } | null>(null);
-  const [discover, setDiscover] = useState<{ communities: Community[]; people: Friend[]; categories: string[] } | null>(null);
+  const [discover, setDiscover] = useState<{ communities: Community[]; people: Friend[]; official?: Friend[]; categories: string[] } | null>(null);
+  const [peopleFilter, setPeopleFilter] = useState<'people' | 'official'>('people');
   const [handle, setHandle] = useState('');
   const [note, setNote] = useState('');
   const [qr, setQr] = useState('');
@@ -100,10 +101,14 @@ export function Home({ initial }: { initial: string }) {
   }, [space, communities, chats]);
 
   useEffect(() => {
-    void api<{ chats: Chat[] }>('/api/v1/chats').then((d) => setChats(d.chats)).catch(() => setChats([]));
-    void api<{ friends: Friend[]; requests: Request[] }>('/api/v1/friends').then(setFriends).catch(() => setFriends({ friends: [], requests: [] }));
-    void api<{ mine: Community[]; discover: Community[] }>('/api/v1/communities').then(setCommunities).catch(() => setCommunities({ mine: [], discover: [] }));
-    void api<{ communities: Community[]; people: Friend[]; categories: string[] }>('/api/v1/discover').then(setDiscover).catch(() => setDiscover({ communities: [], people: [], categories: [] }));
+    const official = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('people') === 'official';
+    if (official) setPeopleFilter('official');
+    void Promise.all([
+      api<{ chats: Chat[] }>('/api/v1/chats').then((d) => setChats(d.chats)).catch(() => setChats([])),
+      api<{ friends: Friend[]; requests: Request[] }>('/api/v1/friends').then(setFriends).catch(() => setFriends({ friends: [], requests: [] })),
+      api<{ mine: Community[]; discover: Community[] }>('/api/v1/communities').then(setCommunities).catch(() => setCommunities({ mine: [], discover: [] })),
+      api<{ communities: Community[]; people: Friend[]; official?: Friend[]; categories: string[] }>(official ? '/api/v1/discover?people=official' : '/api/v1/discover').then(setDiscover).catch(() => setDiscover({ communities: [], people: [], official: [], categories: [] })),
+    ]);
   }, []);
 
   const labels = useMemo(() => [t('tabs.chats'), t('tabs.friends'), t('tabs.communities'), t('tabs.discover'), t('tabs.me')], [t]);
@@ -184,7 +189,7 @@ export function Home({ initial }: { initial: string }) {
               <button key={key} type="button" role="tab" aria-selected={filter === key} className={filter === key ? 'on' : ''} onClick={() => setFilter(key)}>{t(`filter.${key}`)}</button>
             ))}
           </div>
-          {filter === 'official' ? <a className="btn" href="/official">{t('oa.directory')}</a> : null}
+          {filter === 'official' ? <a className="btn" href="/discover?people=official">{t('oa.directory')}</a> : null}
           {chats === null ? <Bones /> : visibleChats.length === 0 ? (
             <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('chats.emptyTitle')}</h2><p>{t('chats.emptyBody')}</p></div>
           ) : visibleChats.map((chat) => (
@@ -241,14 +246,14 @@ export function Home({ initial }: { initial: string }) {
           <h2 style={{ marginTop: 16 }}>{t('friends.recommendations')}</h2>
           {(discover?.people || []).map((p) => (
             <div className="item" key={p.identityId}>
-              <span style={{ flex: 1 }}>{p.displayName} <span className="faint">@{p.handle}</span></span>
+              <a href={p.handle ? `/u/${p.handle}` : undefined} style={{ flex: 1 }}>{p.displayName} <span className="faint">@{p.handle}</span></a>
               <button className="btn" onClick={async () => { if (p.handle) await api('/api/v1/friends/requests', { method: 'POST', body: JSON.stringify({ toHandle: p.handle }) }); }}>{t('friends.add')}</button>
             </div>
           ))}
           {(friends?.friends || []).length === 0 ? <div className="empty"><span className="empty-mark"><Icon name="message" /></span><h2>{t('friends.emptyTitle')}</h2><p className="muted">{t('friends.emptyBody')}</p></div> : (friends?.friends || []).filter((f) => !f.hidden).map((f) => (
             <div className="item" key={f.identityId}>
               <span className="avatar" style={{ background: tone(f.displayName) }}>{f.displayName.slice(0, 1)}</span>
-              <span style={{ flex: 1 }}><strong>{f.nickname || f.displayName}</strong><span className="faint" style={{ display: 'block' }}>@{f.handle}</span></span>
+              <a href={f.handle ? `/u/${f.handle}` : undefined} style={{ flex: 1 }}><strong>{f.nickname || f.displayName}</strong><span className="faint" style={{ display: 'block' }}>@{f.handle}</span></a>
               <button className="btn" onClick={async () => { const dm = await api<{ roomId: string }>('/api/v1/chats/dm', { method: 'POST', body: JSON.stringify({ identityId: f.identityId }) }); router.push(`/chat/${dm.roomId}`); }}>{t('tabs.chats')}</button>
               <button className="btn" onClick={async () => { await api('/api/v1/blocks', { method: 'POST', body: JSON.stringify({ identityId: f.identityId, block: true }) }); setFriends(await api('/api/v1/friends')); }}>{t('friends.block')}</button>
               <button className="btn" onClick={async () => { await api(`/api/v1/friends/${f.identityId}/favorite`, { method: 'PUT', body: JSON.stringify({ on: !f.favorite }) }); setFriends(await api('/api/v1/friends')); }}>{f.favorite ? t('friends.unfavorite') : t('friends.favorite')}</button>
@@ -285,6 +290,26 @@ export function Home({ initial }: { initial: string }) {
           <div className="row" style={{ flexWrap: 'wrap', margin: '12px 0' }}>
             {(discover?.categories || []).map((c) => <button key={c} className="btn" onClick={async () => setDiscover(await api(`/api/v1/discover?category=${c}`))}>{t(`cat.${c}`)}</button>)}
           </div>
+          <div className="filters" role="tablist" aria-label={t('discover.people')}>
+            <button type="button" role="tab" aria-selected={peopleFilter === 'people'} className={peopleFilter === 'people' ? 'on' : ''} onClick={() => setPeopleFilter('people')}>{t('discover.people')}</button>
+            <button type="button" role="tab" aria-selected={peopleFilter === 'official'} className={peopleFilter === 'official' ? 'on' : ''} onClick={async () => {
+              setPeopleFilter('official');
+              setDiscover(await api('/api/v1/discover?people=official'));
+            }}>{t('filter.official')}</button>
+          </div>
+          {peopleFilter === 'official' ? (
+            (discover?.official || []).length === 0 ? <p className="muted">{t('oa.empty')}</p> : (discover?.official || []).map((p) => (
+              <a className="item" key={p.identityId} href={p.handle ? `/u/${p.handle}` : '/discover'}>
+                <span style={{ flex: 1 }}><strong>{p.displayName}</strong><span className="faint" style={{ display: 'block' }}>@{p.handle}</span></span>
+              </a>
+            ))
+          ) : (
+            (discover?.people || []).map((p) => (
+              <a className="item" key={p.identityId} href={p.handle ? `/u/${p.handle}` : '/discover'}>
+                <span style={{ flex: 1 }}>{p.displayName} <span className="faint">@{p.handle}</span></span>
+              </a>
+            ))
+          )}
           <h2>{t('discover.trending')}</h2>
           {(discover?.communities || []).length === 0 ? <p className="muted">{t('discover.empty')}</p> : (discover?.communities || []).map((c) => (
             <a className="item" key={c.id} href={`/community/${c.id}`}><span style={{ flex: 1 }}><strong>{c.name}</strong><span className="faint" style={{ display: 'block' }}>{c.description}</span></span></a>
@@ -296,9 +321,16 @@ export function Home({ initial }: { initial: string }) {
           <div className="row" style={{ marginTop: -28, paddingLeft: 16 }}>
             {me?.profile?.avatarMediaId ? <SignedImg className="avatar-lg" id={me.profile.avatarMediaId} /> : <span className="avatar-lg">{me?.profile?.displayName?.slice(0, 1)}</span>}
           </div>
-          <h2>{me?.profile?.displayName}</h2>
+          <h2>{me?.profile?.displayName}{me?.profile?.genesis || me?.profile?.badge ? <button type="button" className="oa-badge" aria-label={t('oa.badgeGenesis')} onClick={() => me?.profile?.handle && router.push(`/u/${me.profile.handle}`)}>✓</button> : null}</h2>
           <p className="faint">@{me?.profile?.handle} · {me?.profile?.statusMessage}</p>
+          {me?.profile?.handle ? <p><a href={`/u/${me.profile.handle}`}>{t('settings.profile')}</a></p> : null}
           <p>{me?.profile?.bio}</p>
+          {me?.profile && !me.profile.official ? (
+            <button className="btn" type="button" onClick={async () => {
+              await api('/api/v1/official', { method: 'POST', body: JSON.stringify({ encryptionMode: 'team' }) });
+              await reload();
+            }}>{t('oa.enable')}</button>
+          ) : null}
           <form className="stack" onSubmit={async (e) => {
             e.preventDefault();
             const data = new FormData(e.currentTarget);
@@ -311,7 +343,7 @@ export function Home({ initial }: { initial: string }) {
             <button className="btn primary" type="submit">{t('common.save')}</button>
           </form>
           <div className="stack panel" style={{ marginTop: 16 }}>
-            <a className="item" href="/official"><Icon name="message" /><span>{t('oa.directory')}</span></a>
+            <a className="item" href="/discover?people=official"><Icon name="message" /><span>{t('oa.directory')}</span></a>
             <a className="item" href="/verify"><Icon name="gauge" /><span>{t('settings.verify')}</span></a>
             <a className="item" href="/settings"><Icon name="settings" /><span>{t('me.settings')}</span></a>
             <a className="item" href="/notifications"><Icon name="bell" /><span>{t('me.notifications')}</span></a>

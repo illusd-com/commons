@@ -7,6 +7,7 @@ export const SCHEMA: string[] = [
     email TEXT,
     email_verified INTEGER NOT NULL DEFAULT 0,
     splinklez_user_id TEXT,
+    genesis INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     last_login_at INTEGER NOT NULL,
     suspended_at INTEGER,
@@ -41,10 +42,16 @@ export const SCHEMA: string[] = [
     quiet_start TEXT,
     quiet_end TEXT,
     tz_offset_min INTEGER NOT NULL DEFAULT 480,
+    genesis INTEGER NOT NULL DEFAULT 0,
+    founder INTEGER NOT NULL DEFAULT 0,
+    official INTEGER NOT NULL DEFAULT 0,
+    badge TEXT,
+    fingerprint TEXT,
     created_at INTEGER NOT NULL,
     PRIMARY KEY (realm, identity_id)
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_handle ON profiles(realm, lower(handle)) WHERE handle IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_profiles_official ON profiles(realm, official) WHERE official = 1`,
   `CREATE TABLE IF NOT EXISTS communities (
     realm TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -115,6 +122,7 @@ export const SCHEMA: string[] = [
     left_at INTEGER,
     PRIMARY KEY (realm, room_id, identity_id)
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_rm_identity ON room_members(realm, identity_id)`,
   `CREATE TABLE IF NOT EXISTS community_roles (
     realm TEXT NOT NULL,
     community_id TEXT NOT NULL,
@@ -257,6 +265,7 @@ export const SCHEMA: string[] = [
     created_at INTEGER NOT NULL,
     PRIMARY KEY (realm, a_id, b_id)
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_friendships_b ON friendships(realm, b_id)`,
   `CREATE TABLE IF NOT EXISTS friend_requests (
     realm TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -310,6 +319,7 @@ export const SCHEMA: string[] = [
     created_at INTEGER NOT NULL,
     PRIMARY KEY (realm, identity_id, blocked_id)
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_blocks_blocked ON blocks(realm, blocked_id)`,
   `CREATE TABLE IF NOT EXISTS mod_audit (
     realm TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -343,6 +353,7 @@ export const SCHEMA: string[] = [
     user_agent TEXT,
     last_seen_at INTEGER
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_identity ON sessions(identity_id)`,
   `CREATE TABLE IF NOT EXISTS refresh_seen (
     token_hash TEXT PRIMARY KEY,
     family_id TEXT NOT NULL,
@@ -539,6 +550,7 @@ export const SCHEMA: string[] = [
     PRIMARY KEY (realm, id)
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_oa_handle ON official_accounts(realm, lower(handle))`,
+  `CREATE INDEX IF NOT EXISTS idx_oa_owner ON official_accounts(realm, owner_id)`,
   `CREATE TABLE IF NOT EXISTS official_admins (
     realm TEXT NOT NULL,
     account_id TEXT NOT NULL,
@@ -555,6 +567,7 @@ export const SCHEMA: string[] = [
     created_at INTEGER NOT NULL,
     PRIMARY KEY (realm, account_id, identity_id)
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_oa_subs ON official_subscribers(realm, account_id)`,
   `CREATE TABLE IF NOT EXISTS official_posts (
     realm TEXT NOT NULL,
     id TEXT NOT NULL,

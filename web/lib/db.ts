@@ -18,40 +18,84 @@ export function openDatabase(env: Env): Client {
 }
 
 let migrated: WeakSet<Client> | null = null;
+const inflight = new WeakMap<Client, Promise<void>>();
+
+async function execBatch(db: Client, statements: { sql: string; args?: InArgs }[]): Promise<void> {
+  if (!statements.length) return;
+  for (let i = 0; i < statements.length; i += 40) {
+    const chunk = statements.slice(i, i + 40);
+    await db.batch(
+      chunk.map((item) => (item.args ? { sql: item.sql, args: item.args } : item.sql)),
+      'write',
+    );
+  }
+}
+
+async function tableColumns(db: Client, table: string): Promise<Set<string>> {
+  const rs = await db.execute(`PRAGMA table_info(${table})`);
+  return new Set(rs.rows.map((row) => String(row.name)));
+}
 
 export async function ensureSchema(db: Client): Promise<void> {
   migrated ??= new WeakSet();
   if (migrated.has(db)) return;
-  for (const sql of SCHEMA) {
-    await db.execute(sql);
-  }
-  const alters = [
-    'ALTER TABLE sessions ADD COLUMN refresh_hash TEXT',
-    'ALTER TABLE sessions ADD COLUMN family_id TEXT',
-    'ALTER TABLE sessions ADD COLUMN access_expires_at INTEGER',
-    'ALTER TABLE sessions ADD COLUMN step_up_at INTEGER',
-    'ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER',
-    'ALTER TABLE rooms ADD COLUMN ec1 INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE rooms ADD COLUMN ec1_epoch INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE messages ADD COLUMN expires_at INTEGER',
-    'ALTER TABLE messages ADD COLUMN thread_only INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE room_members ADD COLUMN read_receipts INTEGER',
-    'ALTER TABLE polls ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0',
+  const pending = inflight.get(db);
+  if (pending) return pending;
+  const job = migrateSchema(db)
+    .then(() => {
+      migrated!.add(db);
+    })
+    .finally(() => {
+      inflight.delete(db);
+    });
+  inflight.set(db, job);
+  return job;
+}
+
+async function migrateSchema(db: Client): Promise<void> {
+  await execBatch(
+    db,
+    SCHEMA.map((sql) => ({ sql })),
+  );
+  const alters: [string, string, string][] = [
+    ['sessions', 'refresh_hash', 'ALTER TABLE sessions ADD COLUMN refresh_hash TEXT'],
+    ['sessions', 'family_id', 'ALTER TABLE sessions ADD COLUMN family_id TEXT'],
+    ['sessions', 'access_expires_at', 'ALTER TABLE sessions ADD COLUMN access_expires_at INTEGER'],
+    ['sessions', 'step_up_at', 'ALTER TABLE sessions ADD COLUMN step_up_at INTEGER'],
+    ['sessions', 'last_seen_at', 'ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER'],
+    ['rooms', 'ec1', 'ALTER TABLE rooms ADD COLUMN ec1 INTEGER NOT NULL DEFAULT 0'],
+    ['rooms', 'ec1_epoch', 'ALTER TABLE rooms ADD COLUMN ec1_epoch INTEGER NOT NULL DEFAULT 0'],
+    ['messages', 'expires_at', 'ALTER TABLE messages ADD COLUMN expires_at INTEGER'],
+    ['messages', 'thread_only', 'ALTER TABLE messages ADD COLUMN thread_only INTEGER NOT NULL DEFAULT 0'],
+    ['room_members', 'read_receipts', 'ALTER TABLE room_members ADD COLUMN read_receipts INTEGER'],
+    ['polls', 'anonymous', 'ALTER TABLE polls ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0'],
+    ['identities', 'genesis', 'ALTER TABLE identities ADD COLUMN genesis INTEGER NOT NULL DEFAULT 0'],
+    ['profiles', 'genesis', 'ALTER TABLE profiles ADD COLUMN genesis INTEGER NOT NULL DEFAULT 0'],
+    ['profiles', 'founder', 'ALTER TABLE profiles ADD COLUMN founder INTEGER NOT NULL DEFAULT 0'],
+    ['profiles', 'official', 'ALTER TABLE profiles ADD COLUMN official INTEGER NOT NULL DEFAULT 0'],
+    ['profiles', 'badge', 'ALTER TABLE profiles ADD COLUMN badge TEXT'],
+    ['profiles', 'fingerprint', 'ALTER TABLE profiles ADD COLUMN fingerprint TEXT'],
   ];
-  for (const sql of alters) {
-    try {
-      await db.execute(sql);
-    } catch {
-      /* column already present */
+  const known = new Map<string, Set<string>>();
+  const pendingAlters: { sql: string }[] = [];
+  for (const [table, column, sql] of alters) {
+    let cols = known.get(table);
+    if (!cols) {
+      cols = await tableColumns(db, table);
+      known.set(table, cols);
     }
+    if (!cols.has(column)) pendingAlters.push({ sql });
   }
-  await db.execute(`INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('commons', 0)`);
-  await db.execute(`INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('splinklez', 0)`);
+  await execBatch(db, pendingAlters);
+  await execBatch(db, [
+    { sql: `INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('commons', 0)` },
+    { sql: `INSERT OR IGNORE INTO realm_counters (realm, rev) VALUES ('splinklez', 0)` },
+  ]);
   await seedStickers(db);
   await seedSplinklez(db);
   await seedCommons(db);
   await seedGenesis(db);
-  migrated.add(db);
+  await syncOfficialProfiles(db);
 }
 
 export async function q<T = Record<string, unknown>>(db: Client, sql: string, args: InArgs = []): Promise<T[]> {
@@ -94,30 +138,32 @@ const SPECIALS: [string, string, string][] = [
 
 async function seedSplinklez(db: Client): Promise<void> {
   const now = Date.now();
+  const statements: { sql: string; args: InArgs }[] = [];
   for (const [id, name] of COUNTIES) {
-    await db.execute({
+    statements.push({
       sql: `INSERT OR IGNORE INTO communities (realm, id, kind, name, description, county, status, join_policy, created_at)
             VALUES ('splinklez', ?, 'county', ?, ?, ?, 'active', 'open', ?)`,
       args: [id, `${name} Commons`, name, id, now],
     });
-    await db.execute({
+    statements.push({
       sql: `INSERT OR IGNORE INTO rooms (realm, id, type, community_id, name, status, created_at)
             VALUES ('splinklez', ?, 'community', ?, ?, 'active', ?)`,
       args: [id, id, `${name} Commons`, now],
     });
   }
   for (const [id, name, category] of SPECIALS) {
-    await db.execute({
+    statements.push({
       sql: `INSERT OR IGNORE INTO communities (realm, id, kind, name, category, status, join_policy, created_at)
             VALUES ('splinklez', ?, 'special', ?, ?, 'active', 'open', ?)`,
       args: [id, name, category, now],
     });
-    await db.execute({
+    statements.push({
       sql: `INSERT OR IGNORE INTO rooms (realm, id, type, community_id, name, status, created_at)
             VALUES ('splinklez', ?, 'community', ?, ?, 'active', ?)`,
       args: [id, id, name, now],
     });
   }
+  await execBatch(db, statements);
 }
 
 async function seedCommons(db: Client): Promise<void> {
@@ -157,33 +203,95 @@ async function seedCommons(db: Client): Promise<void> {
 
 async function seedGenesis(db: Client): Promise<void> {
   const now = Date.now();
+  const statements: { sql: string; args: InArgs }[] = [];
   for (const g of GENESIS) {
-    await db.execute({
-      sql: `INSERT OR IGNORE INTO identities (id, google_sub, email, email_verified, created_at, last_login_at) VALUES (?, ?, NULL, 0, ?, ?)`,
+    statements.push({
+      sql: `INSERT OR IGNORE INTO identities (id, google_sub, email, email_verified, genesis, created_at, last_login_at) VALUES (?, ?, NULL, 0, 1, ?, ?)`,
       args: [g.id, g.sub, now, now],
     });
-    for (const realm of ['commons', 'splinklez']) {
+    statements.push({
+      sql: `UPDATE identities SET genesis = 1 WHERE id = ?`,
+      args: [g.id],
+    });
+    for (const realm of ['commons', 'splinklez'] as const) {
       const accountId = `oa-${g.handle}`;
-      await db.execute({
-        sql: `INSERT OR IGNORE INTO profiles (realm, identity_id, handle, display_name, bio, locale, age_group, rules_accepted_at, who_can_add, allow_dm_from_strangers, created_at)
-              VALUES (?, ?, ?, ?, ?, 'zh-Hant', 'adult', ?, 'nobody', 0, ?)`,
-        args: [realm, g.id, g.handle, g.name, g.bio, now, now],
+      const fingerprint = await fingerprintOf(`${realm}:${g.handle}`);
+      const taken = await one<{ identity_id: string }>(db, `SELECT identity_id FROM profiles WHERE realm = ? AND lower(handle) = ?`, [realm, g.handle]);
+      const handle = !taken || taken.identity_id === g.id ? g.handle : null;
+      statements.push({
+        sql: `INSERT OR IGNORE INTO profiles (realm, identity_id, handle, display_name, bio, locale, age_group, rules_accepted_at, who_can_add, allow_dm_from_strangers, genesis, founder, official, badge, fingerprint, created_at)
+              VALUES (?, ?, ?, ?, ?, 'zh-Hant', 'adult', ?, 'nobody', 0, 1, ?, 1, 'genesis', ?, ?)`,
+        args: [realm, g.id, handle, g.name, g.bio, now, g.founder, fingerprint, now],
       });
-      await db.execute({
+      statements.push({
+        sql: `UPDATE profiles SET genesis = 1, founder = ?, official = 1, badge = 'genesis', fingerprint = ?, display_name = COALESCE(NULLIF(display_name, ''), ?), bio = COALESCE(bio, ?)
+              WHERE realm = ? AND identity_id = ?`,
+        args: [g.founder, fingerprint, g.name, g.bio, realm, g.id],
+      });
+      if (handle) {
+        statements.push({
+          sql: `UPDATE profiles SET handle = ? WHERE realm = ? AND identity_id = ? AND (handle IS NULL OR handle = '')`,
+          args: [handle, realm, g.id],
+        });
+      }
+      statements.push({
         sql: `INSERT OR IGNORE INTO official_accounts (realm, id, owner_id, handle, display_name, bio, encryption_mode, badge, founder, genesis, status, report_count, fingerprint, created_at)
               VALUES (?, ?, ?, ?, ?, ?, 'team', 'genesis', ?, 1, 'active', 0, ?, ?)`,
-        args: [realm, accountId, g.id, g.handle, g.name, g.bio, g.founder, await fingerprintOf(`${realm}:${g.handle}`), now],
+        args: [realm, accountId, g.id, g.handle, g.name, g.bio, g.founder, fingerprint, now],
       });
-      await db.execute({
+      statements.push({
+        sql: `UPDATE official_accounts SET owner_id = ?, genesis = 1, founder = ?, badge = 'genesis', fingerprint = ? WHERE realm = ? AND id = ?`,
+        args: [g.id, g.founder, fingerprint, realm, accountId],
+      });
+      statements.push({
         sql: `INSERT OR IGNORE INTO official_admins (realm, account_id, identity_id, role, created_at) VALUES (?, ?, ?, 'owner', ?)`,
         args: [realm, accountId, g.id, now],
       });
-      await db.execute({
+      statements.push({
         sql: `INSERT OR IGNORE INTO official_posts (realm, id, account_id, author_id, body, kind, created_at) VALUES (?, ?, ?, ?, ?, 'post', ?)`,
         args: [realm, `post-${realm}-${g.handle}`, accountId, g.id, g.post, now],
       });
     }
   }
+  await execBatch(db, statements);
+}
+
+async function syncOfficialProfiles(db: Client): Promise<void> {
+  await execBatch(db, [
+    {
+      sql: `UPDATE profiles SET official = 1
+            WHERE EXISTS (
+              SELECT 1 FROM official_accounts a
+              WHERE a.realm = profiles.realm AND a.owner_id = profiles.identity_id AND a.status != 'deleted'
+            )`,
+    },
+    {
+      sql: `UPDATE official_accounts SET handle = (
+              SELECT p.handle FROM profiles p WHERE p.realm = official_accounts.realm AND p.identity_id = official_accounts.owner_id
+            )
+            WHERE EXISTS (
+              SELECT 1 FROM profiles p
+              WHERE p.realm = official_accounts.realm AND p.identity_id = official_accounts.owner_id AND p.handle IS NOT NULL AND p.handle != ''
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM official_accounts other
+              JOIN profiles p ON p.realm = official_accounts.realm AND p.identity_id = official_accounts.owner_id
+              WHERE other.realm = official_accounts.realm AND other.id != official_accounts.id AND lower(other.handle) = lower(p.handle)
+            )`,
+    },
+    {
+      sql: `UPDATE profiles SET badge = (
+              SELECT a.badge FROM official_accounts a WHERE a.realm = profiles.realm AND a.owner_id = profiles.identity_id AND a.status != 'deleted' LIMIT 1
+            ),
+            fingerprint = COALESCE(fingerprint, (
+              SELECT a.fingerprint FROM official_accounts a WHERE a.realm = profiles.realm AND a.owner_id = profiles.identity_id LIMIT 1
+            )),
+            founder = CASE WHEN founder = 1 THEN 1 ELSE COALESCE((
+              SELECT a.founder FROM official_accounts a WHERE a.realm = profiles.realm AND a.owner_id = profiles.identity_id LIMIT 1
+            ), 0) END
+            WHERE official = 1`,
+    },
+  ]);
 }
 
 async function seedStickers(db: Client): Promise<void> {
@@ -199,18 +307,20 @@ async function seedStickers(db: Client): Promise<void> {
       stickers: ['brush', 'seal', 'leaf', 'moon', 'fish', 'boat', 'tea', 'star'],
     },
   ];
+  const statements: { sql: string; args: InArgs }[] = [];
   for (const [i, pack] of packs.entries()) {
-    await db.execute({
+    statements.push({
       sql: `INSERT OR IGNORE INTO sticker_packs (id, name_i18n, sort) VALUES (?, ?, ?)`,
       args: [pack.id, JSON.stringify(pack.name), i],
     });
     for (const [s, sticker] of pack.stickers.entries()) {
-      await db.execute({
+      statements.push({
         sql: `INSERT OR IGNORE INTO stickers (pack_id, id, media_key, alt_i18n, sort) VALUES (?, ?, ?, ?, ?)`,
         args: [pack.id, sticker, `/stickers/${pack.id}-${sticker}.svg`, JSON.stringify({ en: sticker }), s],
       });
     }
   }
+  await execBatch(db, statements);
 }
 
 export const COUNTIES_LIST = COUNTIES;
