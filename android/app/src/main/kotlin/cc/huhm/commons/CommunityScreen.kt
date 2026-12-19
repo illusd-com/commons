@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -73,8 +75,9 @@ fun Community(nav: NavHostController, id: String) {
     val community = info?.optJSONObject("community")
     val role = info?.optJSONObject("membership")?.optString("role").orEmpty()
     val staff = role == "owner" || role == "admin" || role == "mod"
-    Column(Modifier.fillMaxSize().background(commonsPaper()).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Glyph(R.drawable.ic_chevron_left, context.tr("common.back")) { nav.popBackStack() }
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
+        TopBar(community?.optString("name").orEmpty().ifBlank { context.tr("tabs.communities") }, { nav.popBackStack() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(community?.optString("name").orEmpty(), fontSize = 28.sp, fontFamily = commonsSans())
         Text(community?.optString("description").orEmpty(), fontFamily = commonsSans(), color = LocalPalette.current.mute)
         val rules = community?.optString("rules").orEmpty()
@@ -192,6 +195,7 @@ fun Community(nav: NavHostController, id: String) {
                     }.padding(top = 6.dp), fontFamily = commonsSans())
                 }
             }
+        }
         }
     }
 }

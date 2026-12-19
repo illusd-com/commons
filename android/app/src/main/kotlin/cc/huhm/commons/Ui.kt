@@ -8,9 +8,12 @@ import android.media.MediaRecorder
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.TextButton
 import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
@@ -62,12 +65,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -160,7 +165,7 @@ private fun Boot(nav: NavHostController, link: String?) {
         val next = if (link?.startsWith("/add/") == true) "add/${link.removePrefix("/add/")}" else dest
         nav.navigate(next) { popUpTo("boot") { inclusive = true } }
     }
-    Box(Modifier.fillMaxSize().background(commonsPaper())) {
+    Box(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
         LineWaves(Modifier.fillMaxSize(), commonsInk().copy(alpha = 0.45f))
         Text(
             context.tr("splash.word"),
@@ -191,7 +196,7 @@ private fun Sign(nav: NavHostController, notice: String? = null) {
     Box(Modifier.fillMaxSize().background(commonsPaper())) {
         LineWaves(Modifier.fillMaxSize(), commonsInk().copy(alpha = 0.4f))
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Spacer(Modifier.height(36.dp))
@@ -235,11 +240,11 @@ private fun Onboarding(nav: NavHostController) {
     var handle by remember { mutableStateOf("") }
     var age by remember { mutableStateOf("adult") }
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(t("onboarding.title"), fontFamily = commonsSans(), fontSize = 28.sp)
         Text(t("onboarding.rules"), fontFamily = commonsSans())
-        BasicTextField(name, { name = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
-        BasicTextField(handle, { handle = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
+        Field(name, { name = it }, t("onboarding.displayName"))
+        Field(handle, { handle = it }, t("onboarding.handle"))
         Row {
             InkButton(onClick = { age = "adult" }) { Text(t("onboarding.adult")) }
             InkButton(onClick = { age = "minor" }) { Text(t("onboarding.minor")) }
@@ -261,16 +266,14 @@ private fun Onboarding(nav: NavHostController) {
 private fun Home(nav: NavHostController) {
     val context = LocalContext.current
     val view = LocalView.current
+    val api = context.commonsApp.api
+    val activity = context as? ComponentActivity
+    val model: HomeViewModel = if (activity != null) viewModel(viewModelStoreOwner = activity) else viewModel()
     val pager = rememberPagerState { 5 }
     val scope = rememberCoroutineScope()
-    var chats by remember { mutableStateOf(listOf<JSONObject>()) }
-    var friends by remember { mutableStateOf(listOf<JSONObject>()) }
-    var requests by remember { mutableStateOf(listOf<JSONObject>()) }
-    var communities by remember { mutableStateOf(listOf<JSONObject>()) }
-    var discover by remember { mutableStateOf(listOf<JSONObject>()) }
-    var people by remember { mutableStateOf(listOf<JSONObject>()) }
-    var me by remember { mutableStateOf<JSONObject?>(null) }
     var handle by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    var barProgress by remember { mutableStateOf<Float?>(null) }
     val labels = listOf("tabs.chats", "tabs.friends", "tabs.communities", "tabs.discover", "tabs.me").map { context.tr(it) }
     val notifyPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
@@ -278,126 +281,102 @@ private fun Home(nav: NavHostController) {
             notifyPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    LaunchedEffect(Unit) { model.load(api) }
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val api = context.commonsApp.api
-            chats = api.get("/api/v1/chats").arr("chats")
-            val fr = api.get("/api/v1/friends")
-            friends = fr.arr("friends")
-            requests = fr.arr("requests")
-            communities = api.get("/api/v1/communities").arr("mine")
-            val disc = api.get("/api/v1/discover")
-            discover = disc.arr("communities")
-            people = disc.arr("people")
-            me = api.get("/api/v1/me")
-        }
         while (true) {
             kotlinx.coroutines.delay(20_000)
-            chats = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/chats").arr("chats") }.getOrDefault(chats) }
+            model.refreshChats(api)
         }
     }
-    Box(Modifier.fillMaxSize().background(commonsPaper())) {
-        HorizontalPager(pager, Modifier.fillMaxSize().padding(bottom = 96.dp)) { page ->
+    LaunchedEffect(query) {
+        kotlinx.coroutines.delay(250)
+        model.searchDiscover(api, query)
+    }
+    val progress = barProgress ?: (pager.currentPage + pager.currentPageOffsetFraction)
+    Box(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding()) {
+        HorizontalPager(pager, Modifier.fillMaxSize().padding(bottom = 104.dp)) { page ->
             when (page) {
-                0 -> JsonList(context.tr("tabs.chats"), if (chats.isEmpty()) context.tr("chats.emptyTitle") else null, chats) {
-                    nav.navigate("chat/${it.getString("id")}")
-                }
-                1 -> Column(Modifier.fillMaxSize().padding(16.dp)) {
-                    Text(context.tr("tabs.friends"), fontFamily = commonsSans(), fontSize = 28.sp)
-                    BasicTextField(handle, { handle = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
-                    InkButton(onClick = {
-                        scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests", JSONObject().put("toHandle", handle)) } }
-                    }) { Text(context.tr("friends.add")) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(context.tr("friends.scan"), modifier = Modifier.clickable { nav.navigate("scan") }.padding(vertical = 8.dp), color = commonsInk())
-                        Text(context.tr("friends.myQr"), modifier = Modifier.clickable { nav.navigate("myqr") }.padding(vertical = 8.dp), color = commonsInk())
-                    }
-                    requests.forEach { req ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (req.optBoolean("incoming")) req.optString("fromName") else req.optString("toName"), modifier = Modifier.weight(1f))
-                            if (req.optBoolean("incoming")) {
-                                InkButton(onClick = {
-                                    scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests/${req.getString("id")}/accept") } }
-                                }) { Text(context.tr("friends.accept")) }
-                                InkButton(onClick = {
-                                    scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests/${req.getString("id")}/decline") } }
-                                }) { Text(context.tr("friends.decline")) }
-                            }
+                0 -> ChatsPane(model.chats, model.loading) { nav.navigate("chat/${it.getString("id")}") }
+                1 -> FriendsPane(
+                    handle = handle,
+                    onHandle = { handle = it },
+                    friends = model.friends,
+                    requests = model.requests,
+                    people = model.people,
+                    onAdd = {
+                        val to = handle.trim()
+                        if (to.isBlank()) return@FriendsPane
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { api.post("/api/v1/friends/requests", JSONObject().put("toHandle", to)) } }
+                            handle = ""
+                            model.refreshFriends(api)
                         }
-                    }
-                    people.forEach { person ->
-                        Text(person.optString("displayName") + " @" + person.optString("handle"), modifier = Modifier.clickable {
-                            scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests", JSONObject().put("toHandle", person.optString("handle"))) } }
-                        }.padding(vertical = 8.dp))
-                    }
-                    friends.filter { !it.optBoolean("hidden") }.forEach { friend ->
-                        Text(context.tr("friends.block"), modifier = Modifier.clickable {
-                            scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/blocks", JSONObject().put("identityId", friend.getString("identityId")).put("block", true)) } }
-                        }.padding(vertical = 4.dp), color = commonsInk())
-                        Text((friend.optString("nickname").ifBlank { friend.optString("displayName") }), modifier = Modifier.clickable {
-                            scope.launch {
-                                val room = withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/chats/dm", JSONObject().put("identityId", friend.getString("identityId"))) }
-                                nav.navigate("chat/${room.getString("roomId")}")
-                            }
-                        }.padding(vertical = 8.dp), fontFamily = commonsSans())
-                    }
-                    if (friends.isEmpty()) Text(context.tr("friends.emptyBody"))
-                }
-                2 -> Column(Modifier.padding(16.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(context.tr("tabs.communities"), fontSize = 28.sp, fontFamily = commonsSans())
-                        Text(context.tr("communities.create"), modifier = Modifier.clickable { nav.navigate("new") }, color = commonsInk())
-                    }
-                    if (communities.isEmpty()) Text(context.tr("communities.emptyBody"))
-                    communities.forEach { c ->
-                        Text(c.optString("name"), modifier = Modifier.clickable { nav.navigate("community/${c.getString("id")}") }.padding(vertical = 10.dp), fontFamily = commonsSans())
-                    }
-                }
-                3 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(context.tr("tabs.discover"), fontSize = 28.sp, fontFamily = commonsSans())
-                    var query by remember { mutableStateOf("") }
-                    Box {
-                        BasicTextField(
-                            query,
-                            { query = it },
-                            textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()),
-                            modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp),
-                        )
-                        if (query.isEmpty()) Text(context.tr("discover.search"), color = LocalPalette.current.mute, fontFamily = commonsSans(), modifier = Modifier.padding(12.dp))
-                    }
-                    LaunchedEffect(query) {
-                        kotlinx.coroutines.delay(250)
-                        val data = withContext(Dispatchers.IO) {
-                            runCatching { context.commonsApp.api.get("/api/v1/discover?q=${java.net.URLEncoder.encode(query.trim(), "UTF-8")}") }.getOrNull()
-                        } ?: return@LaunchedEffect
-                        discover = data.arr("communities")
-                        people = data.arr("people")
-                    }
-                    Text(context.tr("discover.trending"), fontWeight = FontWeight.Medium, fontFamily = commonsSans())
-                    if (discover.isEmpty()) Text(context.tr("discover.empty"), color = LocalPalette.current.mute)
-                    discover.forEach { c ->
-                        Text(c.optString("name") + " · " + c.optInt("members"), modifier = Modifier.clickable { nav.navigate("community/${c.getString("id")}") }.padding(vertical = 8.dp), fontFamily = commonsSans())
-                    }
-                    Text(context.tr("discover.people"), fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
-                    people.forEach { Text(it.optString("displayName") + " @" + it.optString("handle"), fontFamily = commonsSans()) }
-                }
-                else -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(me?.optJSONObject("profile")?.optString("displayName") ?: context.tr("tabs.me"), fontSize = 28.sp, fontFamily = commonsSans())
-                    Text("@" + (me?.optJSONObject("profile")?.optString("handle") ?: ""), fontFamily = commonsSans())
-                    Text(context.tr("me.settings"), color = commonsInk(), modifier = Modifier.clickable { nav.navigate("settings") })
-                    Text(context.tr("me.notifications"), color = commonsInk(), modifier = Modifier.clickable { nav.navigate("notifications") })
-                    if (me?.optBoolean("admin") == true) Text(context.tr("admin.title"), color = commonsInk(), modifier = Modifier.clickable { nav.navigate("admin") })
-                }
+                    },
+                    onScan = { nav.navigate("scan") },
+                    onMyQr = { nav.navigate("myqr") },
+                    onAccept = { id ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { api.post("/api/v1/friends/requests/$id/accept") } }
+                            model.refreshFriends(api)
+                        }
+                    },
+                    onDecline = { id ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { api.post("/api/v1/friends/requests/$id/decline") } }
+                            model.refreshFriends(api)
+                        }
+                    },
+                    onCancel = { id ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { api.post("/api/v1/friends/requests/$id/cancel") } }
+                            model.refreshFriends(api)
+                        }
+                    },
+                    onAddPerson = { personHandle ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { api.post("/api/v1/friends/requests", JSONObject().put("toHandle", personHandle)) } }
+                            model.refreshFriends(api)
+                        }
+                    },
+                    onOpenFriend = { friend ->
+                        scope.launch {
+                            val room = withContext(Dispatchers.IO) {
+                                runCatching { api.post("/api/v1/chats/dm", JSONObject().put("identityId", friend.getString("identityId"))) }.getOrNull()
+                            } ?: return@launch
+                            nav.navigate("chat/${room.getString("roomId")}")
+                        }
+                    },
+                    onBlock = { friend ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { api.post("/api/v1/blocks", JSONObject().put("identityId", friend.getString("identityId")).put("block", true)) } }
+                            model.refreshFriends(api)
+                        }
+                    },
+                )
+                2 -> CommunitiesPane(model.communities, onCreate = { nav.navigate("new") }, onOpen = { nav.navigate("community/${it.getString("id")}") })
+                3 -> DiscoverPane(query, { query = it }, model.discover, model.people, onOpen = { nav.navigate("community/${it.getString("id")}") })
+                else -> MePane(model.me, nav)
             }
         }
         GlassTabBar(
             labels = labels,
             index = pager.currentPage,
+            progress = progress,
             onSelect = { i ->
+                barProgress = null
                 haptic(view)
                 scope.launch { pager.animateScrollToPage(i) }
             },
-            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).navigationBarsPadding().fillMaxWidth(),
+            onProgress = { p ->
+                barProgress = p
+                scope.launch {
+                    val clamped = p.coerceIn(0f, 4f)
+                    val page = clamped.toInt().coerceIn(0, 4)
+                    val frac = if (page >= 4) 0f else clamped - page
+                    pager.scrollToPage(page, frac)
+                }
+            },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 8.dp).navigationBarsPadding().fillMaxWidth(),
         )
     }
 }
@@ -423,28 +402,256 @@ private fun haptic(view: View) {
 }
 
 @Composable
-private fun JsonList(title: String, empty: String?, rows: List<JSONObject>, onClick: (JSONObject) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp)) {
-        item { Text(title, fontSize = 28.sp, fontFamily = commonsSans()) }
-        if (rows.isEmpty() && empty != null) item { Text(empty, modifier = Modifier.padding(top = 12.dp)) }
-        items(rows, key = { it.optString("id") }) { row ->
+private fun ChatsPane(chats: List<JSONObject>, loading: Boolean, onClick: (JSONObject) -> Unit) {
+    val context = LocalContext.current
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        item {
+            Text(context.tr("tabs.chats"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp, modifier = Modifier.padding(top = 12.dp, bottom = 12.dp))
+        }
+        if (chats.isEmpty()) {
+            item {
+                EmptyCard(
+                    context.tr("chats.emptyTitle"),
+                    if (loading) context.tr("common.loading") else context.tr("chats.emptyBody"),
+                )
+            }
+        }
+        items(chats, key = { it.optString("id") }) { row ->
             val title = row.optString("title").ifBlank { row.optString("name") }
-            Column {
+            val preview = row.optJSONObject("lastMessage")?.optString("body").orEmpty()
+            Row(
+                Modifier.fillMaxWidth().clickable { onClick(row) }.padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AvatarFace(title, row.optString("avatarMediaId").ifBlank { row.optJSONObject("peer")?.optString("avatarMediaId") }, 48.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(preview, color = LocalPalette.current.mute, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (row.optInt("unread") > 0) {
+                    Box(Modifier.clip(RoundedCornerShape(999.dp)).background(commonsInk()).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                        Text(row.optInt("unread").toString(), color = LocalPalette.current.onInk, fontSize = 11.sp, fontFamily = commonsSans())
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.ink.copy(alpha = 0.08f)))
+        }
+    }
+}
+
+@Composable
+private fun FriendsPane(
+    handle: String,
+    onHandle: (String) -> Unit,
+    friends: List<JSONObject>,
+    requests: List<JSONObject>,
+    people: List<JSONObject>,
+    onAdd: () -> Unit,
+    onScan: () -> Unit,
+    onMyQr: () -> Unit,
+    onAccept: (String) -> Unit,
+    onDecline: (String) -> Unit,
+    onCancel: (String) -> Unit,
+    onAddPerson: (String) -> Unit,
+    onOpenFriend: (JSONObject) -> Unit,
+    onBlock: (JSONObject) -> Unit,
+) {
+    val context = LocalContext.current
+    val incoming = requests.filter { it.optBoolean("incoming") }
+    val outgoing = requests.filter { !it.optBoolean("incoming") }
+    val visible = friends.filter { !it.optBoolean("hidden") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(context.tr("tabs.friends"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
+        SurfaceCard {
+            Field(handle, onHandle, context.tr("friends.byId"))
+            Spacer(Modifier.height(10.dp))
+            InkButton(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text(context.tr("friends.add")) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill(context.tr("friends.scan"), onScan)
+            Pill(context.tr("friends.myQr"), onMyQr)
+        }
+        if (incoming.isNotEmpty()) {
+            SectionLabel(context.tr("friends.incoming"))
+            SurfaceCard {
+                incoming.forEachIndexed { i, req ->
+                    if (i > 0) Hairline()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AvatarFace(req.optString("fromName"), null, 40.dp)
+                        Text(req.optString("fromName"), modifier = Modifier.weight(1f), fontFamily = commonsSans(), fontWeight = FontWeight.Medium)
+                        Pill(context.tr("friends.accept"), { onAccept(req.getString("id")) }, filled = true)
+                        Pill(context.tr("friends.decline"), { onDecline(req.getString("id")) })
+                    }
+                }
+            }
+        }
+        if (outgoing.isNotEmpty()) {
+            SectionLabel(context.tr("friends.outgoing"))
+            SurfaceCard {
+                outgoing.forEachIndexed { i, req ->
+                    if (i > 0) Hairline()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(req.optString("toName"), modifier = Modifier.weight(1f), fontFamily = commonsSans())
+                        Pill(context.tr("friends.cancelRequest"), { onCancel(req.getString("id")) })
+                    }
+                }
+            }
+        }
+        SectionLabel(context.tr("tabs.friends"))
+        if (visible.isEmpty()) EmptyCard(context.tr("friends.emptyTitle"), context.tr("friends.emptyBody"))
+        else SurfaceCard {
+            visible.forEachIndexed { i, friend ->
+                if (i > 0) Hairline()
+                val name = friend.optString("nickname").ifBlank { friend.optString("displayName") }
                 Row(
-                    Modifier.fillMaxWidth().clickable { onClick(row) }.padding(vertical = 14.dp),
+                    Modifier.fillMaxWidth().clickable { onOpenFriend(friend) }.padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
-                        Modifier.size(48.dp).clip(CircleShape).background(avatarTone(title)),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(title.take(1), color = Color.White, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold) }
+                    AvatarFace(name, friend.optString("avatarMediaId"), 44.dp)
                     Column(Modifier.weight(1f)) {
-                        Text(title, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
-                        Text(row.optJSONObject("lastMessage")?.optString("body").orEmpty(), color = LocalPalette.current.mute, fontSize = 14.sp, maxLines = 1)
+                        Text(name, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
+                        Text("@" + friend.optString("handle"), color = LocalPalette.current.mute, fontSize = 13.sp, fontFamily = commonsSans())
+                    }
+                    Text(
+                        context.tr("friends.block"),
+                        color = LocalPalette.current.mute,
+                        fontSize = 12.sp,
+                        fontFamily = commonsSans(),
+                        modifier = Modifier.clickable { onBlock(friend) }.padding(6.dp),
+                    )
+                }
+            }
+        }
+        if (people.isNotEmpty()) {
+            SectionLabel(context.tr("friends.recommendations"))
+            SurfaceCard {
+                people.forEachIndexed { i, person ->
+                    if (i > 0) Hairline()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AvatarFace(person.optString("displayName"), person.optString("avatarMediaId"), 40.dp)
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(person.optString("displayName"), fontFamily = commonsSans(), fontWeight = FontWeight.Medium)
+                                OfficialMark(person)
+                            }
+                            Text("@" + person.optString("handle"), color = LocalPalette.current.mute, fontSize = 13.sp, fontFamily = commonsSans())
+                        }
+                        Pill(context.tr("friends.add"), { onAddPerson(person.optString("handle")) })
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.ink.copy(alpha = 0.08f)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommunitiesPane(communities: List<JSONObject>, onCreate: () -> Unit, onOpen: (JSONObject) -> Unit) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(context.tr("tabs.communities"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
+            Pill(context.tr("communities.create"), onCreate, filled = true)
+        }
+        if (communities.isEmpty()) EmptyCard(context.tr("communities.emptyTitle"), context.tr("communities.emptyBody"))
+        communities.forEach { c ->
+            SurfaceCard(Modifier.clickable { onOpen(c) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AvatarFace(c.optString("name"), c.optString("avatarMediaId"), 48.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(c.optString("name"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                        val meta = listOfNotNull(
+                            c.optString("description").takeIf { it.isNotBlank() },
+                            c.optInt("members").takeIf { it > 0 }?.let { context.tr("chat.memberCount", it) },
+                        ).joinToString(" · ")
+                        if (meta.isNotBlank()) Text(meta, color = LocalPalette.current.mute, fontSize = 13.sp, fontFamily = commonsSans(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: List<JSONObject>, people: List<JSONObject>, onOpen: (JSONObject) -> Unit) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(context.tr("tabs.discover"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(commonsSurface()).padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(painterResource(R.drawable.ic_search), contentDescription = context.tr("discover.search"), tint = LocalPalette.current.mute, modifier = Modifier.size(18.dp))
+            Box(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp)) {
+                if (query.isEmpty()) Text(context.tr("discover.search"), color = LocalPalette.current.mute, fontFamily = commonsSans())
+                BasicTextField(query, onQuery, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth())
+            }
+            if (query.isNotEmpty()) Glyph(R.drawable.ic_close, context.tr("common.close")) { onQuery("") }
+        }
+        SectionLabel(context.tr("discover.trending"))
+        if (discover.isEmpty()) EmptyCard(context.tr("discover.trending"), context.tr("discover.empty"))
+        discover.forEach { c ->
+            SurfaceCard(Modifier.clickable { onOpen(c) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AvatarFace(c.optString("name"), c.optString("avatarMediaId"), 44.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(c.optString("name"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
+                        val meta = listOfNotNull(
+                            c.optString("description").takeIf { it.isNotBlank() },
+                            c.optInt("members").takeIf { it > 0 }?.let { context.tr("chat.memberCount", it) },
+                        ).joinToString(" · ")
+                        if (meta.isNotBlank()) Text(meta, color = LocalPalette.current.mute, fontSize = 13.sp, fontFamily = commonsSans(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        SectionLabel(context.tr("discover.people"))
+        people.forEach { person ->
+            SurfaceCard {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AvatarFace(person.optString("displayName"), person.optString("avatarMediaId"), 44.dp)
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(person.optString("displayName"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
+                            OfficialMark(person)
+                        }
+                        Text("@" + person.optString("handle"), color = LocalPalette.current.mute, fontSize = 13.sp, fontFamily = commonsSans())
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MePane(me: JSONObject?, nav: NavHostController) {
+    val context = LocalContext.current
+    val profile = me?.optJSONObject("profile")
+    val name = profile?.optString("displayName").orEmpty().ifBlank { context.tr("tabs.me") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(context.tr("tabs.me"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
+        SurfaceCard {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                AvatarFace(name, profile?.optString("avatarMediaId"), 72.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(name, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 22.sp, letterSpacing = (-0.4).sp)
+                        OfficialMark(profile ?: me)
+                    }
+                    Text("@" + profile?.optString("handle").orEmpty(), color = LocalPalette.current.mute, fontFamily = commonsSans())
+                    val bio = profile?.optString("bio").orEmpty()
+                    if (bio.isNotBlank()) Text(bio, fontFamily = commonsSans(), fontSize = 14.sp)
+                }
+            }
+        }
+        SurfaceCard {
+            MenuRow(R.drawable.ic_settings, context.tr("me.settings")) { nav.navigate("settings") }
+            Hairline()
+            MenuRow(R.drawable.ic_bell, context.tr("me.notifications")) { nav.navigate("notifications") }
+            if (me?.optBoolean("admin") == true) {
+                Hairline()
+                MenuRow(R.drawable.ic_gauge, context.tr("admin.title")) { nav.navigate("admin") }
             }
         }
     }
@@ -457,6 +664,144 @@ internal fun Glyph(icon: Int, label: String, tint: Color = commonsInk(), bg: Col
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(icon), contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun SurfaceCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(commonsSurface())
+            .padding(14.dp),
+    ) { content() }
+}
+
+@Composable
+private fun EmptyCard(title: String, body: String) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(commonsSurface()).padding(22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(title, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+        Text(body, fontFamily = commonsSans(), color = LocalPalette.current.mute, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun Field(value: String, onValue: (String) -> Unit, placeholder: String) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(commonsSurface()).border(1.dp, LocalPalette.current.ink.copy(alpha = 0.06f), RoundedCornerShape(18.dp)).padding(12.dp)) {
+        if (value.isEmpty()) Text(placeholder, color = LocalPalette.current.mute, fontFamily = commonsSans())
+        BasicTextField(value, onValue, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun Pill(label: String, onClick: () -> Unit, filled: Boolean = false) {
+    val palette = LocalPalette.current
+    Text(
+        label,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (filled) palette.ink else palette.surface)
+            .border(1.dp, palette.ink.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        color = if (filled) palette.onInk else palette.ink,
+        fontFamily = commonsSans(),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+    )
+}
+
+@Composable
+private fun SectionLabel(title: String) {
+    Text(title, fontWeight = FontWeight.SemiBold, fontFamily = commonsSans(), fontSize = 15.sp, color = LocalPalette.current.mute, modifier = Modifier.padding(top = 4.dp))
+}
+
+@Composable
+private fun Hairline() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.ink.copy(alpha = 0.08f)))
+}
+
+@Composable
+private fun AvatarFace(name: String, mediaId: String?, size: androidx.compose.ui.unit.Dp) {
+    val context = LocalContext.current
+    var url by remember(mediaId) { mutableStateOf("") }
+    LaunchedEffect(mediaId) {
+        url = if (mediaId.isNullOrBlank()) "" else withContext(Dispatchers.IO) {
+            runCatching { context.commonsApp.api.get("/api/v1/media/$mediaId").optString("url") }.getOrDefault("")
+        }
+    }
+    val resolved = when {
+        url.startsWith("http") || url.startsWith("file") -> url
+        url.isNotBlank() -> context.commonsApp.api.base + url
+        else -> ""
+    }
+    Box(Modifier.size(size).clip(CircleShape).background(avatarTone(name.ifBlank { "?" })), contentAlignment = Alignment.Center) {
+        if (resolved.isNotBlank()) {
+            coil.compose.AsyncImage(resolved, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Text(name.take(1).ifBlank { "?" }, color = Color.White, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun OfficialMark(obj: JSONObject?) {
+    if (obj == null) return
+    val on = obj.optBoolean("official") || obj.optBoolean("genesis") || obj.optBoolean("verified") ||
+        obj.optString("badge").isNotBlank() || obj.optJSONObject("official") != null
+    if (!on) return
+    Box(Modifier.size(16.dp).clip(CircleShape).background(commonsInk()), contentAlignment = Alignment.Center) {
+        Text("✓", color = LocalPalette.current.onInk, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun MenuRow(icon: Int, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(painterResource(icon), contentDescription = label, tint = commonsInk(), modifier = Modifier.size(20.dp))
+        Text(label, modifier = Modifier.weight(1f), fontFamily = commonsSans(), fontWeight = FontWeight.Medium)
+        Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = label, tint = LocalPalette.current.mute, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+internal fun TopBar(title: String, onBack: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Glyph(R.drawable.ic_chevron_left, context.tr("common.back"), onClick = onBack)
+        Text(title, modifier = Modifier.weight(1f), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 22.sp, letterSpacing = (-0.4).sp)
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+    val palette = LocalPalette.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, modifier = Modifier.weight(1f), fontFamily = commonsSans())
+        Switch(
+            checked = checked,
+            onCheckedChange = onChecked,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = palette.onInk,
+                checkedTrackColor = palette.ink,
+                uncheckedThumbColor = palette.mute,
+                uncheckedTrackColor = palette.paper,
+            ),
+        )
     }
 }
 
@@ -884,19 +1229,26 @@ private fun NewCommunity(nav: NavHostController) {
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
-        Text(context.tr("communities.create"), fontSize = 28.sp, fontFamily = commonsSans())
-        BasicTextField(name, { name = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
-        BasicTextField(description, { description = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
-        InkButton(onClick = {
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    context.commonsApp.api.post("/api/v1/communities", JSONObject().put("name", name).put("description", description).put("category", "life"))
-                }
-                val id = res.optString("communityId")
-                if (id.isNotBlank()) nav.navigate("community/$id") else nav.popBackStack()
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
+        TopBar(context.tr("communities.create"), { nav.popBackStack() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SurfaceCard {
+                Field(name, { name = it }, context.tr("communities.name"))
+                Spacer(Modifier.height(10.dp))
+                Field(description, { description = it }, context.tr("communities.description"))
             }
-        }) { Text(context.tr("common.save")) }
+            InkButton(onClick = {
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            context.commonsApp.api.post("/api/v1/communities", JSONObject().put("name", name).put("description", description).put("category", "life"))
+                        }.getOrNull()
+                    } ?: return@launch
+                    val id = res.optString("communityId")
+                    if (id.isNotBlank()) nav.navigate("community/$id") else nav.popBackStack()
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text(context.tr("common.save")) }
+        }
     }
 }
 
@@ -913,12 +1265,19 @@ private fun Settings(nav: NavHostController) {
     var bio by remember { mutableStateOf("") }
     var handle by remember { mutableStateOf("") }
     var theme by remember { mutableStateOf(context.getSharedPreferences("commons", android.content.Context.MODE_PRIVATE).getString("theme", "system") ?: "system") }
+    var saved by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val activity = context as? ComponentActivity
+    val home: HomeViewModel? = if (activity != null) viewModel(viewModelStoreOwner = activity) else null
     fun patch(body: JSONObject) {
         scope.launch {
             profile = withContext(Dispatchers.IO) {
-                context.commonsApp.api.patch("/api/v1/me", body)
-                context.commonsApp.api.get("/api/v1/me").optJSONObject("profile")
-            }
+                runCatching {
+                    context.commonsApp.api.patch("/api/v1/me", body)
+                    context.commonsApp.api.get("/api/v1/me").optJSONObject("profile")
+                }.getOrNull()
+            } ?: profile
+            home?.refreshMe(context.commonsApp.api)
         }
     }
     val avatar = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -951,117 +1310,188 @@ private fun Settings(nav: NavHostController) {
                 .apply()
         }
     }
-    Column(
-        Modifier.fillMaxSize().background(commonsPaper()).verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
-        Text(context.tr("me.settings"), fontSize = 28.sp, fontFamily = commonsSans())
-        Text(context.tr("me.profile"), fontWeight = FontWeight.Medium)
-        profile?.optString("avatarMediaId")?.takeIf { it.isNotBlank() }?.let { id ->
-            var avatarUrl by remember(id) { mutableStateOf("") }
-            LaunchedEffect(id) {
-                avatarUrl = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/media/$id").optString("url") }.getOrDefault("") }
-            }
-            if (avatarUrl.isNotBlank()) {
-                coil.compose.AsyncImage(avatarUrl, contentDescription = context.tr("onboarding.avatar"), modifier = Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape))
-            }
-        }
-        Text(context.tr("onboarding.avatar"), modifier = Modifier.clickable { avatar.launch("image/*") }, fontFamily = commonsSans())
-        Text(context.tr("onboarding.title"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
-        BasicTextField(name, { name = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
-        Text(context.tr("onboarding.bio"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
-        BasicTextField(bio, { bio = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
-        Text(context.tr("me.id"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
-        BasicTextField(handle, { handle = it }, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth().background(commonsSurface(), RoundedCornerShape(22.dp)).padding(12.dp))
-        InkButton(onClick = { patch(JSONObject().put("displayName", name).put("bio", bio).put("handle", handle)) }) { Text(context.tr("common.save")) }
-        Text(context.tr("settings.theme"), fontWeight = FontWeight.Medium)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf("light" to "settings.light", "dark" to "settings.dark", "system" to "settings.system").forEach { (value, key) ->
-                Text((if (theme == value) "✓ " else "") + context.tr(key), fontFamily = commonsSans(), modifier = Modifier.clickable {
-                    theme = value
-                    context.getSharedPreferences("commons", android.content.Context.MODE_PRIVATE).edit().putString("theme", value).apply()
-                    patch(JSONObject().put("theme", value))
-                    (context as? android.app.Activity)?.recreate()
-                })
-            }
-        }
-        Text(context.tr("settings.notifications"), fontWeight = FontWeight.Medium)
-        profile?.let { p ->
-            listOf("notifPush" to "settings.notifications", "notifPreview" to "settings.previews", "readReceipts" to "settings.readReceipts", "showLastSeen" to "settings.lastSeen").forEach { (key, label) ->
-                val on = p.optBoolean(key, true)
-                Text((if (on) "✓ " else "○ ") + context.tr(label), modifier = Modifier.clickable {
-                    val next = !on
-                    if (key == "notifPush" || key == "notifPreview") {
-                        context.getSharedPreferences("commons", android.content.Context.MODE_PRIVATE).edit()
-                            .putBoolean(if (key == "notifPush") "notif_push" else "notif_preview", next)
-                            .apply()
-                    }
-                    patch(JSONObject().put(key, next))
-                }, fontFamily = commonsSans())
-            }
-        }
-        Text(context.tr("settings.privacy"), fontWeight = FontWeight.Medium)
-        profile?.let { p ->
-            listOf("findById" to "settings.findById", "findByQr" to "settings.findByQr", "findByLink" to "settings.findByLink").forEach { (key, label) ->
-                val on = p.optBoolean(key, true)
-                Text((if (on) "✓ " else "○ ") + context.tr(label), modifier = Modifier.clickable { patch(JSONObject().put(key, !on)) }, fontFamily = commonsSans())
-            }
-        }
-        listOf("zh-Hant" to "settings.langZhHant", "en" to "settings.langEn", "ja" to "settings.langJa", "zh-Hans" to "settings.langZhHans", "ko" to "settings.langKo").forEach { (loc, label) ->
-            Text(context.tr(label), modifier = Modifier.clickable {
-                context.commonsApp.api.locale = loc
-                patch(JSONObject().put("locale", loc))
-            }, fontFamily = commonsSans())
-        }
-        Text(context.tr("settings.sessions"), fontWeight = FontWeight.Medium)
-        if (sessions.isEmpty()) Text(context.tr("notifications.empty"), fontFamily = commonsSans())
-        sessions.forEach { session ->
-            Text(
-                session.optString("platform") + if (session.optBoolean("current")) " ·" else "",
-                modifier = Modifier.clickable {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { context.commonsApp.api.delete("/api/v1/me/sessions/${session.getString("id")}") }
-                        sessions = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/me/sessions").arr("sessions") }
-                    }
-                },
-                fontFamily = commonsSans(),
-            )
-        }
-        Text(context.tr("settings.blocked"), fontWeight = FontWeight.Medium)
-        blocked.forEach { person ->
-            Text(person.optString("displayName"), modifier = Modifier.clickable {
-                scope.launch {
-                    withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/blocks", JSONObject().put("identityId", person.getString("identityId")).put("block", false)) }
-                    blocked = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/blocks").arr("blocked") }
+    val locale = context.commonsApp.api.locale.ifBlank { java.util.Locale.getDefault().toLanguageTag() }
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
+        TopBar(context.tr("me.settings"), { nav.popBackStack() })
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionLabel(context.tr("me.profile"))
+            SurfaceCard {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AvatarFace(name.ifBlank { context.tr("tabs.me") }, profile?.optString("avatarMediaId"), 64.dp)
+                    Pill(context.tr("onboarding.avatar"), { avatar.launch("image/*") })
                 }
-            }, fontFamily = commonsSans())
+                Spacer(Modifier.height(12.dp))
+                Text(context.tr("onboarding.displayName"), fontFamily = commonsSans(), color = LocalPalette.current.mute, fontSize = 13.sp)
+                Field(name, { name = it }, context.tr("onboarding.displayName"))
+                Spacer(Modifier.height(8.dp))
+                Text(context.tr("onboarding.bio"), fontFamily = commonsSans(), color = LocalPalette.current.mute, fontSize = 13.sp)
+                Field(bio, { bio = it }, context.tr("onboarding.bio"))
+                Spacer(Modifier.height(8.dp))
+                Text(context.tr("me.id"), fontFamily = commonsSans(), color = LocalPalette.current.mute, fontSize = 13.sp)
+                Field(handle, { handle = it }, context.tr("me.id"))
+                Spacer(Modifier.height(12.dp))
+                InkButton(onClick = {
+                    patch(JSONObject().put("displayName", name).put("bio", bio).put("handle", handle))
+                    saved = true
+                }, modifier = Modifier.fillMaxWidth()) { Text(context.tr("common.save")) }
+                if (saved) Text(context.tr("common.done"), color = LocalPalette.current.mute, fontFamily = commonsSans(), modifier = Modifier.padding(top = 8.dp))
+            }
+            SectionLabel(context.tr("settings.theme"))
+            SurfaceCard {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)).background(commonsPaper()).padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf("light" to "settings.light", "dark" to "settings.dark", "system" to "settings.system").forEach { (value, key) ->
+                        val on = theme == value
+                        Text(
+                            context.tr(key),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (on) commonsInk() else Color.Transparent)
+                                .clickable {
+                                    theme = value
+                                    context.getSharedPreferences("commons", android.content.Context.MODE_PRIVATE).edit().putString("theme", value).apply()
+                                    patch(JSONObject().put("theme", value))
+                                    (context as? android.app.Activity)?.recreate()
+                                }
+                                .padding(vertical = 10.dp),
+                            color = if (on) LocalPalette.current.onInk else commonsInk(),
+                            fontFamily = commonsSans(),
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                            fontSize = 13.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
+            }
+            SectionLabel(context.tr("settings.notifications"))
+            SurfaceCard {
+                profile?.let { p ->
+                    ToggleRow(context.tr("settings.notifications"), p.optBoolean("notifPush", true)) { next ->
+                        context.getSharedPreferences("commons", android.content.Context.MODE_PRIVATE).edit().putBoolean("notif_push", next).apply()
+                        patch(JSONObject().put("notifPush", next))
+                    }
+                    Hairline()
+                    ToggleRow(context.tr("settings.previews"), p.optBoolean("notifPreview", true)) { next ->
+                        context.getSharedPreferences("commons", android.content.Context.MODE_PRIVATE).edit().putBoolean("notif_preview", next).apply()
+                        patch(JSONObject().put("notifPreview", next))
+                    }
+                    Hairline()
+                    ToggleRow(context.tr("settings.readReceipts"), p.optBoolean("readReceipts", true)) { patch(JSONObject().put("readReceipts", it)) }
+                    Hairline()
+                    ToggleRow(context.tr("settings.lastSeen"), p.optBoolean("showLastSeen", true)) { patch(JSONObject().put("showLastSeen", it)) }
+                }
+            }
+            SectionLabel(context.tr("settings.privacy"))
+            SurfaceCard {
+                profile?.let { p ->
+                    ToggleRow(context.tr("settings.findById"), p.optBoolean("findById", true)) { patch(JSONObject().put("findById", it)) }
+                    Hairline()
+                    ToggleRow(context.tr("settings.findByQr"), p.optBoolean("findByQr", true)) { patch(JSONObject().put("findByQr", it)) }
+                    Hairline()
+                    ToggleRow(context.tr("settings.findByLink"), p.optBoolean("findByLink", true)) { patch(JSONObject().put("findByLink", it)) }
+                }
+            }
+            SectionLabel(context.tr("settings.language"))
+            SurfaceCard {
+                listOf("zh-Hant" to "settings.langZhHant", "en" to "settings.langEn", "ja" to "settings.langJa", "zh-Hans" to "settings.langZhHans", "ko" to "settings.langKo").forEachIndexed { i, (loc, label) ->
+                    if (i > 0) Hairline()
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            context.commonsApp.api.locale = loc
+                            patch(JSONObject().put("locale", loc))
+                            (context as? android.app.Activity)?.recreate()
+                        }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(context.tr(label), modifier = Modifier.weight(1f), fontFamily = commonsSans())
+                        if (locale.startsWith(loc) || locale == loc) Text("✓", color = commonsInk(), fontFamily = commonsSans())
+                    }
+                }
+            }
+            SectionLabel(context.tr("settings.sessions"))
+            SurfaceCard {
+                if (sessions.isEmpty()) Text(context.tr("notifications.empty"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
+                sessions.forEachIndexed { i, session ->
+                    if (i > 0) Hairline()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(session.optString("device").ifBlank { session.optString("platform") }, modifier = Modifier.weight(1f), fontFamily = commonsSans())
+                        Pill(context.tr("settings.revoke"), {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.delete("/api/v1/me/sessions/${session.getString("id")}") } }
+                                sessions = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/me/sessions").arr("sessions") }.getOrDefault(sessions) }
+                            }
+                        })
+                    }
+                }
+            }
+            SectionLabel(context.tr("settings.blocked"))
+            SurfaceCard {
+                if (blocked.isEmpty()) Text(context.tr("notifications.empty"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
+                blocked.forEachIndexed { i, person ->
+                    if (i > 0) Hairline()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(person.optString("displayName"), modifier = Modifier.weight(1f), fontFamily = commonsSans())
+                        Pill(context.tr("friends.unblock"), {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.post("/api/v1/blocks", JSONObject().put("identityId", person.getString("identityId")).put("block", false)) } }
+                                blocked = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/blocks").arr("blocked") }.getOrDefault(blocked) }
+                            }
+                        })
+                    }
+                }
+            }
+            SurfaceCard {
+                Pill(context.tr("settings.export"), {
+                    scope.launch {
+                        val data = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/me/export") }.getOrNull() } ?: return@launch
+                        val file = File(context.cacheDir, "commons-export.json")
+                        file.writeText(data.toString())
+                        exported = file.name
+                    }
+                })
+                if (exported.isNotEmpty()) Text(exported, fontFamily = commonsSans(), modifier = Modifier.padding(top = 8.dp))
+                Hairline()
+                ToggleRow(context.tr("settings.secure"), secure) {
+                    secure = it
+                    context.commonsApp.api.flagSecure = it
+                }
+                Hairline()
+                Text(context.tr("settings.deleteWarn"), color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+                Pill(context.tr("settings.deleteAccount"), { confirmDelete = true })
+            }
+            SurfaceCard {
+                MenuRow(R.drawable.ic_settings, context.tr("settings.terms")) { nav.navigate("legal/terms") }
+                Hairline()
+                MenuRow(R.drawable.ic_settings, context.tr("settings.privacyPolicy")) { nav.navigate("legal/privacy") }
+                Hairline()
+                MenuRow(R.drawable.ic_settings, context.tr("settings.guidelines")) { nav.navigate("legal/guidelines") }
+            }
+            Text(context.tr("settings.about") + " · " + BuildConfig.VERSION_NAME, color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
         }
-        Text(context.tr("settings.export"), modifier = Modifier.clickable {
-            scope.launch {
-                val data = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/me/export") }
-                val file = File(context.cacheDir, "commons-export.json")
-                file.writeText(data.toString())
-                exported = file.name
-            }
-        }, fontFamily = commonsSans())
-        if (exported.isNotEmpty()) Text(exported, fontFamily = commonsSans())
-        Text((if (secure) "✓ " else "○ ") + context.tr("settings.secure"), modifier = Modifier.clickable {
-            secure = !secure
-            context.commonsApp.api.flagSecure = secure
-        }, fontFamily = commonsSans())
-        Text(context.tr("settings.deleteAccount"), modifier = Modifier.clickable {
-            scope.launch {
-                withContext(Dispatchers.IO) { context.commonsApp.api.delete("/api/v1/me", JSONObject().put("confirm", "delete").put("scope", "identity")) }
-                context.commonsApp.api.token = null
-                context.commonsApp.api.refreshToken = null
-                nav.popBackStack()
-            }
-        }, fontFamily = commonsSans())
-        Text(context.tr("settings.terms"), modifier = Modifier.clickable { nav.navigate("legal/terms") })
-        Text(context.tr("settings.privacyPolicy"), modifier = Modifier.clickable { nav.navigate("legal/privacy") })
-        Text(context.tr("settings.guidelines"), modifier = Modifier.clickable { nav.navigate("legal/guidelines") })
-        Text(BuildConfig.VERSION_NAME, fontFamily = commonsSans())
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.delete("/api/v1/me", JSONObject().put("confirm", "delete").put("scope", "identity")) } }
+                        context.commonsApp.api.clearSession()
+                        home?.clear()
+                        nav.navigate("boot") { popUpTo(nav.graph.id) { inclusive = true } }
+                    }
+                }) { Text(context.tr("settings.deleteConfirm")) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(context.tr("common.cancel")) } },
+            text = { Text(context.tr("settings.deleteWarn"), fontFamily = commonsSans()) },
+        )
     }
 }
 
@@ -1069,12 +1499,28 @@ private fun Settings(nav: NavHostController) {
 private fun Notes(nav: NavHostController) {
     val context = LocalContext.current
     var items by remember { mutableStateOf(listOf<JSONObject>()) }
-    LaunchedEffect(Unit) { items = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/notifications").arr("notifications") } }
-    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
-        Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
-        Text(context.tr("notifications.title"), fontSize = 28.sp, fontFamily = commonsSans())
-        if (items.isEmpty()) Text(context.tr("notifications.empty"))
-        items.forEach { Text(it.optString("title") + " " + it.optString("body"), modifier = Modifier.padding(vertical = 6.dp), fontFamily = commonsSans()) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        items = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/notifications").arr("notifications") }.getOrDefault(emptyList()) }
+    }
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
+        TopBar(context.tr("notifications.title"), { nav.popBackStack() }) {
+            Pill(context.tr("notifications.markRead"), {
+                scope.launch {
+                    withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.post("/api/v1/notifications/read", JSONObject()) } }
+                    items = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/notifications").arr("notifications") }.getOrDefault(items) }
+                }
+            })
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (items.isEmpty()) EmptyCard(context.tr("notifications.title"), context.tr("notifications.empty"))
+            items.forEach { note ->
+                SurfaceCard {
+                    Text(note.optString("title"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
+                    Text(note.optString("body"), fontFamily = commonsSans(), color = LocalPalette.current.mute, fontSize = 14.sp)
+                }
+            }
+        }
     }
 }
 
@@ -1085,20 +1531,28 @@ private fun Admin(nav: NavHostController) {
     var rows by remember { mutableStateOf(listOf<JSONObject>()) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(realm) {
-        rows = withContext(Dispatchers.IO) { context.commonsApp.api.get("/api/v1/admin?scope=requests&realm=$realm").arr("requests") }
+        rows = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/admin?scope=requests&realm=$realm").arr("requests") }.getOrDefault(emptyList()) }
     }
-    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
-        Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
-        Text(context.tr("admin.title"), fontSize = 28.sp)
-        Row {
-            Text(context.tr("splash.word"), modifier = Modifier.clickable { realm = "commons" }.padding(8.dp))
-            Text(context.tr("realm.splinklez"), modifier = Modifier.clickable { realm = "splinklez" }.padding(8.dp))
-        }
-        rows.forEach { row ->
-            Text(row.optString("name"))
-            InkButton(onClick = {
-                scope.launch { withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/moderation?realm=$realm", JSONObject().put("action", "approve").put("requestId", row.optString("id"))) } }
-            }) { Text(context.tr("admin.approve")) }
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
+        TopBar(context.tr("admin.title"), { nav.popBackStack() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(context.tr("splash.word"), { realm = "commons" }, filled = realm == "commons")
+                Pill(context.tr("realm.splinklez"), { realm = "splinklez" }, filled = realm == "splinklez")
+            }
+            if (rows.isEmpty()) EmptyCard(context.tr("admin.requests"), context.tr("notifications.empty"))
+            rows.forEach { row ->
+                SurfaceCard {
+                    Text(row.optString("name"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    InkButton(onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.post("/api/v1/moderation?realm=$realm", JSONObject().put("action", "approve").put("requestId", row.optString("id"))) } }
+                            rows = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/admin?scope=requests&realm=$realm").arr("requests") }.getOrDefault(rows) }
+                        }
+                    }) { Text(context.tr("admin.approve")) }
+                }
+            }
         }
     }
 }
@@ -1116,10 +1570,11 @@ private fun Legal(nav: NavHostController, doc: String) {
         "privacy" -> "safety.privacyBody"
         else -> "safety.guidelinesBody"
     }
-    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
-        Text(context.tr("common.back"), color = commonsInk(), modifier = Modifier.clickable { nav.popBackStack() })
-        Text(context.tr(title), fontSize = 28.sp, fontFamily = commonsSans())
-        Text(context.tr(body), fontFamily = commonsSans())
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
+        TopBar(context.tr(title), { nav.popBackStack() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            SurfaceCard { Text(context.tr(body), fontFamily = commonsSans()) }
+        }
     }
 }
 
@@ -1127,13 +1582,19 @@ private fun Legal(nav: NavHostController, doc: String) {
 private fun Add(nav: NavHostController, token: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
-        Text(context.tr("friends.add"), fontSize = 28.sp, fontFamily = commonsSans())
-        InkButton(onClick = {
-            scope.launch {
-                withContext(Dispatchers.IO) { context.commonsApp.api.post("/api/v1/friends/requests", JSONObject().put("inviteToken", token)) }
-                nav.navigate("home")
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
+        TopBar(context.tr("friends.add"), { nav.popBackStack() })
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SurfaceCard {
+                Text(context.tr("friends.add"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(12.dp))
+                InkButton(onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.post("/api/v1/friends/requests", JSONObject().put("inviteToken", token)) } }
+                        nav.navigate("home")
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text(context.tr("friends.accept")) }
             }
-        }) { Text(context.tr("friends.accept")) }
+        }
     }
 }

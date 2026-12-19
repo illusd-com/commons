@@ -2,12 +2,16 @@ package cc.huhm.commons
 
 import android.graphics.Typeface
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,9 +23,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.LocalRippleConfiguration
@@ -32,7 +38,13 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +54,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -50,6 +66,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
@@ -218,18 +236,93 @@ fun LineWaves(modifier: Modifier = Modifier, color: Color) {
     }
 }
 
+private val TabIcons = listOf(
+    R.drawable.ic_tab_chats,
+    R.drawable.ic_tab_friends,
+    R.drawable.ic_tab_communities,
+    R.drawable.ic_tab_discover,
+    R.drawable.ic_tab_me,
+)
+
 @Composable
-fun GlassTabBar(labels: List<String>, index: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun GlassTabBar(
+    labels: List<String>,
+    index: Int,
+    progress: Float,
+    onSelect: (Int) -> Unit,
+    onProgress: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val palette = LocalPalette.current
-    val slide = animateFloatAsState(index.toFloat(), spring(dampingRatio = 0.75f, stiffness = 320f), label = "pill")
-    LiquidGlass(modifier.height(72.dp)) {
+    val view = LocalView.current
+    val last = (labels.size - 1).coerceAtLeast(0)
+    var dragging by remember { mutableStateOf(false) }
+    var dragProgress by remember { mutableFloatStateOf(progress) }
+    var lastCross by remember { mutableIntStateOf(index) }
+    val shown = if (dragging) dragProgress else progress
+    val slide = animateFloatAsState(
+        shown.coerceIn(-0.35f, last + 0.35f),
+        if (dragging) snap() else spring(dampingRatio = 0.75f, stiffness = 320f),
+        label = "pill",
+    )
+    val highlight = slide.value.roundToInt().coerceIn(0, last)
+    LaunchedEffect(highlight) {
+        if (highlight != lastCross) {
+            lastCross = highlight
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+    LiquidGlass(
+        modifier
+            .height(76.dp)
+            .pointerInput(labels.size) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val slot = size.width / labels.size.toFloat()
+                    val startX = down.position.x
+                    var dragged = false
+                    var x = startX
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: break
+                        x = change.position.x
+                        if (!change.pressed) {
+                            if (dragged) {
+                                val next = (x / slot - 0.5f).roundToInt().coerceIn(0, last)
+                                dragging = false
+                                onSelect(next)
+                            } else {
+                                onSelect((startX / slot).toInt().coerceIn(0, last))
+                            }
+                            break
+                        }
+                        if (!dragged && abs(x - startX) > viewConfiguration.touchSlop) {
+                            dragged = true
+                            dragging = true
+                        }
+                        if (dragged && change.positionChanged()) {
+                            change.consume()
+                            val raw = x / slot - 0.5f
+                            val rubber = when {
+                                raw < 0f -> -0.55f * (1f - 1f / (1f + -raw))
+                                raw > last -> last + 0.55f * (1f - 1f / (1f + (raw - last)))
+                                else -> raw
+                            }
+                            dragProgress = rubber
+                            onProgress(rubber.coerceIn(0f, last.toFloat()))
+                        }
+                    }
+                    dragging = false
+                }
+            },
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val slot = maxWidth / labels.size
             Box(
                 Modifier
                     .padding(vertical = 6.dp)
                     .offset(x = slot * slide.value + 6.dp)
-                    .width(slot - 12.dp)
+                    .width((slot - 12.dp).coerceAtLeast(48.dp))
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(999.dp))
                     .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.88f), Color.White.copy(alpha = 0.55f))))
@@ -237,20 +330,26 @@ fun GlassTabBar(labels: List<String>, index: Int, onSelect: (Int) -> Unit, modif
             )
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 labels.forEachIndexed { i, label ->
+                    val selected = i == highlight
                     Column(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(MutableInteractionSource(), null) { onSelect(i) },
+                        Modifier.weight(1f).fillMaxHeight(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
+                        TabIcons.getOrNull(i)?.let { icon ->
+                            Icon(
+                                painterResource(icon),
+                                contentDescription = label,
+                                tint = if (selected) palette.ink else palette.mute,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                         Text(
                             label,
                             fontSize = 11.sp,
                             fontFamily = LocalSans.current,
-                            fontWeight = if (i == index) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (i == index) palette.ink else palette.mute,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) palette.ink else palette.mute,
                         )
                     }
                 }

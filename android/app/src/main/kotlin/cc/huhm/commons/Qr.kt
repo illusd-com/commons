@@ -15,8 +15,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,9 +52,8 @@ fun QrScan(nav: NavHostController) {
     var handled by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     LaunchedEffect(Unit) { ask.launch(Manifest.permission.CAMERA) }
-    Column(Modifier.fillMaxSize().background(commonsPaper())) {
-        Text(context.tr("common.back"), modifier = Modifier.padding(16.dp).clickableBack { nav.popBackStack() }, color = commonsInk())
-        Text(context.tr("friends.scan"), fontFamily = commonsSans(), fontSize = 28.sp, modifier = Modifier.padding(horizontal = 16.dp))
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
+        TopBar(context.tr("friends.scan"), { nav.popBackStack() })
         if (!granted) {
             Text(context.tr("error.generic"), modifier = Modifier.padding(16.dp), color = commonsInk())
         } else {
@@ -123,11 +124,12 @@ fun MyQr(nav: NavHostController) {
             image = bitmap.asImageBitmap()
         }
     }
-    Column(Modifier.fillMaxSize().background(commonsPaper()).padding(16.dp)) {
-        Text(context.tr("common.back"), modifier = Modifier.clickableBack { nav.popBackStack() }, color = commonsInk())
-        Text(context.tr("friends.myQr"), fontFamily = commonsSans(), fontSize = 28.sp)
-        image?.let { Image(it, contentDescription = context.tr("friends.myQr"), modifier = Modifier.padding(top = 16.dp).size(240.dp)) }
-        if (url.isNotBlank()) Text(url, modifier = Modifier.padding(top = 12.dp), fontFamily = commonsSans())
+    Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
+        TopBar(context.tr("friends.myQr"), { nav.popBackStack() })
+        Column(Modifier.padding(16.dp)) {
+            image?.let { Image(it, contentDescription = context.tr("friends.myQr"), modifier = Modifier.padding(top = 16.dp).size(240.dp)) }
+            if (url.isNotBlank()) Text(url, modifier = Modifier.padding(top = 12.dp), fontFamily = commonsSans())
+        }
     }
 }
 
