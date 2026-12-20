@@ -183,11 +183,15 @@
   <string name="settings_notifications">通知</string>
   <string name="settings_quiet">安靜時段</string>
   <string name="settings_blocked">封鎖名單</string>
+  <string name="settings_blockedEmpty">沒有封鎖的使用者。</string>
   <string name="settings_export">下載我的資料</string>
+  <string name="settings_exporting">正在匯出</string>
+  <string name="settings_exported">已匯出 %1$s</string>
   <string name="settings_deleteAccount">刪除帳號</string>
   <string name="settings_deleteWarn">這會刪除你在 Commons 和 Splinklez Commons 的個人檔。稽核期限過後，你送出的訊息會變成已收回的占位。</string>
   <string name="settings_deleteConfirm">刪除我的帳號</string>
   <string name="settings_sessions">工作階段</string>
+  <string name="settings_sessionsEmpty">目前沒有工作階段。</string>
   <string name="settings_revoke">登出</string>
   <string name="settings_about">關於</string>
   <string name="settings_terms">條款</string>
@@ -202,6 +206,7 @@
   <string name="admin_realm">領域</string>
   <string name="admin_reports">檢舉</string>
   <string name="admin_requests">申請</string>
+  <string name="admin_requestsEmpty">目前沒有待審申請。</string>
   <string name="admin_audit">稽核</string>
   <string name="admin_suspend">停權</string>
   <string name="admin_restore">恢復</string>

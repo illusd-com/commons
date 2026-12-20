@@ -183,11 +183,15 @@
   <string name="settings_notifications">通知</string>
   <string name="settings_quiet">静かな時間</string>
   <string name="settings_blocked">ブロック一覧</string>
+  <string name="settings_blockedEmpty">ブロック中のユーザーはいません。</string>
   <string name="settings_export">データをダウンロード</string>
+  <string name="settings_exporting">書き出し中</string>
+  <string name="settings_exported">%1$s を書き出しました</string>
   <string name="settings_deleteAccount">アカウントを削除</string>
   <string name="settings_deleteWarn">Commons と Splinklez Commons のプロフィールを削除します。監査期間の後、送信したメッセージは取り消し表示になります。</string>
   <string name="settings_deleteConfirm">アカウントを削除する</string>
   <string name="settings_sessions">セッション</string>
+  <string name="settings_sessionsEmpty">セッションはありません。</string>
   <string name="settings_revoke">サインアウト</string>
   <string name="settings_about">このアプリについて</string>
   <string name="settings_terms">利用規約</string>
@@ -202,6 +206,7 @@
   <string name="admin_realm">レルム</string>
   <string name="admin_reports">報告</string>
   <string name="admin_requests">申請</string>
+  <string name="admin_requestsEmpty">審査待ちの申請はありません。</string>
   <string name="admin_audit">監査</string>
   <string name="admin_suspend">停止</string>
   <string name="admin_restore">復帰</string>

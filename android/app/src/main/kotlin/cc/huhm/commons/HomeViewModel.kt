@@ -32,8 +32,11 @@ class HomeViewModel : ViewModel() {
         private set
     var loading by mutableStateOf(true)
         private set
+    var discovering by mutableStateOf(false)
+        private set
 
     private var started = false
+    private var discoverSeq = 0
 
     fun seedMe(next: JSONObject) {
         me = next
@@ -79,11 +82,18 @@ class HomeViewModel : ViewModel() {
     }
 
     fun searchDiscover(api: Api, query: String) {
+        val seq = ++discoverSeq
+        discovering = true
         viewModelScope.launch {
-            val path = "/api/v1/discover?q=${java.net.URLEncoder.encode(query.trim(), "UTF-8")}"
-            val next = withContext(Dispatchers.IO) { runCatching { api.get(path) }.getOrNull() } ?: return@launch
-            discover = next.arr("communities")
-            people = next.arr("people")
+            try {
+                val path = "/api/v1/discover?q=${java.net.URLEncoder.encode(query.trim(), "UTF-8")}"
+                val next = withContext(Dispatchers.IO) { runCatching { api.get(path) }.getOrNull() } ?: return@launch
+                if (seq != discoverSeq) return@launch
+                discover = next.arr("communities")
+                people = next.arr("people")
+            } finally {
+                if (seq == discoverSeq) discovering = false
+            }
         }
     }
 
@@ -97,6 +107,7 @@ class HomeViewModel : ViewModel() {
         discover = emptyList()
         people = emptyList()
         loading = true
+        discovering = false
     }
 
     private fun refresh(api: Api) {

@@ -183,11 +183,15 @@
   <string name="settings_notifications">알림</string>
   <string name="settings_quiet">방해 금지 시간</string>
   <string name="settings_blocked">차단 목록</string>
+  <string name="settings_blockedEmpty">차단한 사용자가 없습니다.</string>
   <string name="settings_export">내 데이터 받기</string>
+  <string name="settings_exporting">내보내는 중</string>
+  <string name="settings_exported">%1$s을(를) 내보냈습니다</string>
   <string name="settings_deleteAccount">계정 삭제</string>
   <string name="settings_deleteWarn">Commons와 Splinklez Commons 프로필을 삭제합니다. 감사 기간이 지나면 보낸 메시지는 취소된 자리표시가 됩니다.</string>
   <string name="settings_deleteConfirm">내 계정을 삭제</string>
   <string name="settings_sessions">세션</string>
+  <string name="settings_sessionsEmpty">진행 중인 세션이 없습니다.</string>
   <string name="settings_revoke">로그아웃</string>
   <string name="settings_about">정보</string>
   <string name="settings_terms">약관</string>
@@ -202,6 +206,7 @@
   <string name="admin_realm">영역</string>
   <string name="admin_reports">신고</string>
   <string name="admin_requests">신청</string>
+  <string name="admin_requestsEmpty">대기 중인 신청이 없습니다.</string>
   <string name="admin_audit">감사</string>
   <string name="admin_suspend">정지</string>
   <string name="admin_restore">복구</string>

@@ -1,13 +1,18 @@
 package cc.huhm.commons
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaRecorder
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -96,6 +101,7 @@ import androidx.navigation.navArgument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -402,7 +408,7 @@ private fun Home(nav: NavHostController) {
                     val id = it.optString("id")
                     if (id.isNotBlank()) nav.navigate("community/$id")
                 })
-                3 -> DiscoverPane(query, { query = it }, model.discover, model.people, onOpen = {
+                3 -> DiscoverPane(query, { query = it }, model.discover, model.people, model.discovering, onOpen = {
                     val id = it.optString("id")
                     if (id.isNotBlank()) nav.navigate("community/$id")
                 })
@@ -638,8 +644,10 @@ private fun CommunitiesPane(communities: List<JSONObject>, onCreate: () -> Unit,
 }
 
 @Composable
-private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: List<JSONObject>, people: List<JSONObject>, onOpen: (JSONObject) -> Unit) {
+private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: List<JSONObject>, people: List<JSONObject>, discovering: Boolean, onOpen: (JSONObject) -> Unit) {
     val context = LocalContext.current
+    val searching = query.isNotBlank()
+    val noResults = searching && !discovering && discover.isEmpty() && people.isEmpty()
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Text(
             context.tr("tabs.discover"),
@@ -658,12 +666,18 @@ private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: Lis
                 if (query.isEmpty()) Text(context.tr("discover.search"), color = LocalPalette.current.mute, fontFamily = commonsSans())
                 BasicTextField(query, onQuery, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth())
             }
+            if (discovering) {
+                CircularProgressIndicator(Modifier.size(16.dp).padding(end = 4.dp), color = commonsInk(), strokeWidth = 2.dp)
+            }
             if (query.isNotEmpty()) Glyph(R.drawable.ic_close, context.tr("common.close")) { onQuery("") }
         }
         LazyColumn(Modifier.weight(1f).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (noResults) {
+            item(key = "discover-search-empty") { EmptyCard("", context.tr("discover.empty")) }
+        } else {
         item(key = "discover-trending-label") { SectionLabel(context.tr("discover.trending")) }
-        if (discover.isEmpty()) {
-            item(key = "discover-empty") { EmptyCard(context.tr("discover.trending"), context.tr("discover.empty")) }
+        if (discover.isEmpty() && !discovering) {
+            item(key = "discover-empty") { EmptyCard("", context.tr("discover.empty")) }
         }
         itemsIndexed(discover, key = { i, c -> c.optString("id").ifBlank { "discover-$i" } }) { _, c ->
             SurfaceCard(Modifier.clickable { onOpen(c) }) {
@@ -680,6 +694,7 @@ private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: Lis
                 }
             }
         }
+        if (people.isNotEmpty() || !searching) {
         item(key = "discover-people-label") { SectionLabel(context.tr("discover.people")) }
         itemsIndexed(people, key = { i, person ->
             person.optString("id").ifBlank { person.optString("identityId") }.ifBlank { person.optString("handle") }.ifBlank { "discover-person-$i" }
@@ -698,6 +713,8 @@ private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: Lis
             }
         }
         }
+        }
+        }
     }
 }
 
@@ -709,16 +726,25 @@ private fun MePane(me: JSONObject?, nav: NavHostController) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(context.tr("tabs.me"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
         SurfaceCard {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                Modifier.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
                 AvatarFace(name, profile?.optString("avatarMediaId"), 72.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(name, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 22.sp, letterSpacing = (-0.4).sp)
+                        Text(name, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 22.sp, letterSpacing = (-0.4).sp, color = commonsInk())
                         OfficialMark(profile ?: me)
                     }
-                    Text("@" + profile?.optString("handle").orEmpty(), color = LocalPalette.current.mute, fontFamily = commonsSans())
+                    val handle = profile?.optString("handle").orEmpty()
+                    if (handle.isNotBlank()) {
+                        Text("@" + handle, color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 14.sp)
+                    }
                     val bio = profile?.optString("bio").orEmpty()
-                    if (bio.isNotBlank()) Text(bio, fontFamily = commonsSans(), fontSize = 14.sp)
+                    if (bio.isNotBlank()) {
+                        Text(bio, fontFamily = commonsSans(), fontSize = 14.sp, color = commonsInk().copy(alpha = 0.78f), lineHeight = 20.sp)
+                    }
                 }
             }
         }
@@ -774,7 +800,7 @@ internal fun EmptyCard(title: String, body: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(title, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+        if (title.isNotBlank()) Text(title, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
         Text(body, fontFamily = commonsSans(), color = LocalPalette.current.mute, fontSize = 14.sp)
     }
 }
@@ -802,8 +828,8 @@ internal fun Pill(label: String, onClick: () -> Unit, filled: Boolean = false) {
                 alpha = if (pressed) 0.9f else 1f
             }
             .clip(RoundedCornerShape(999.dp))
-            .background(if (filled) palette.ink else palette.surface)
-            .border(1.dp, palette.ink.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
+            .background(if (filled) palette.ink else palette.ink.copy(alpha = if (palette.dark) 0.10f else 0.06f))
+            .border(1.dp, palette.ink.copy(alpha = if (filled) 0.08f else if (palette.dark) 0.20f else 0.14f), RoundedCornerShape(999.dp))
             .clickable(interaction, ripple(), onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         color = if (filled) palette.onInk else palette.ink,
@@ -887,7 +913,10 @@ internal fun TopBar(title: String, onBack: () -> Unit, trailing: (@Composable ()
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     val palette = LocalPalette.current
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onChecked(!checked) }.padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(label, modifier = Modifier.weight(1f), fontFamily = commonsSans())
         Switch(
             checked = checked,
@@ -897,7 +926,7 @@ private fun ToggleRow(label: String, checked: Boolean, onChecked: (Boolean) -> U
                 checkedTrackColor = if (palette.dark) palette.ink.copy(alpha = 0.78f) else palette.ink,
                 checkedBorderColor = Color.Transparent,
                 uncheckedThumbColor = if (palette.dark) palette.ink.copy(alpha = 0.82f) else palette.mute,
-                uncheckedTrackColor = if (palette.dark) palette.surface else palette.paper,
+                uncheckedTrackColor = palette.ink.copy(alpha = if (palette.dark) 0.14f else 0.10f),
                 uncheckedBorderColor = palette.ink.copy(alpha = if (palette.dark) 0.22f else 0.14f),
             ),
         )
@@ -1315,6 +1344,41 @@ private fun uploadBytes(context: android.content.Context, kind: String, mime: St
     return created.getString("mediaId")
 }
 
+private fun saveExport(context: android.content.Context, json: String): Boolean {
+    val name = "commons-export.json"
+    val bytes = json.toByteArray()
+    val publicSaved = if (Build.VERSION.SDK_INT >= 29) {
+        runCatching {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("insert")
+            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("write")
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        }.getOrDefault(false)
+    } else {
+        runCatching {
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, name).writeBytes(bytes)
+            true
+        }.getOrDefault(false)
+    }
+    if (publicSaved) return true
+    return runCatching {
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.cacheDir
+        File(dir, name).writeBytes(bytes)
+        true
+    }.getOrDefault(false)
+}
+
 private fun sendBytes(context: android.content.Context, roomId: String, kind: String, mime: String, bytes: ByteArray) {
     val mediaId = uploadBytes(context, kind, mime, bytes)
     context.commonsApp.api.post(
@@ -1356,19 +1420,23 @@ private fun NewCommunity(nav: NavHostController) {
 private fun Settings(nav: NavHostController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var profile by remember { mutableStateOf<JSONObject?>(null) }
+    val activity = context as? ComponentActivity
+    val home: HomeViewModel? = if (activity != null) viewModel(viewModelStoreOwner = activity) else null
+    val seeded = home?.me?.optJSONObject("profile")
+    var profile by remember { mutableStateOf(seeded) }
     var sessions by remember { mutableStateOf(listOf<JSONObject>()) }
     var blocked by remember { mutableStateOf(listOf<JSONObject>()) }
+    var loadingSessions by remember { mutableStateOf(true) }
+    var loadingBlocked by remember { mutableStateOf(true) }
     var secure by remember { mutableStateOf(context.commonsApp.api.flagSecure) }
     var exported by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-    var bio by remember { mutableStateOf("") }
-    var handle by remember { mutableStateOf("") }
+    var exporting by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf(seeded?.optString("displayName").orEmpty()) }
+    var bio by remember { mutableStateOf(seeded?.optString("bio").orEmpty()) }
+    var handle by remember { mutableStateOf(seeded?.optString("handle").orEmpty()) }
     var theme by remember { mutableStateOf(context.getSharedPreferences("commons", android.content.Context.MODE_PRIVATE).getString("theme", "system") ?: "system") }
     var saved by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val activity = context as? ComponentActivity
-    val home: HomeViewModel? = if (activity != null) viewModel(viewModelStoreOwner = activity) else null
     fun patch(body: JSONObject) {
         val previous = profile
         profile?.let { current ->
@@ -1408,20 +1476,29 @@ private fun Settings(nav: NavHostController) {
         }
     }
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            profile = context.commonsApp.api.get("/api/v1/me").optJSONObject("profile")
-            sessions = runCatching { context.commonsApp.api.get("/api/v1/me/sessions").arr("sessions") }.getOrDefault(emptyList())
-            blocked = runCatching { context.commonsApp.api.get("/api/v1/blocks").arr("blocked") }.getOrDefault(emptyList())
+        val api = context.commonsApp.api
+        val meDeferred = async(Dispatchers.IO) { runCatching { api.get("/api/v1/me").optJSONObject("profile") }.getOrNull() }
+        val sessionsDeferred = async(Dispatchers.IO) { runCatching { api.get("/api/v1/me/sessions").arr("sessions") }.getOrDefault(emptyList()) }
+        val blockedDeferred = async(Dispatchers.IO) { runCatching { api.get("/api/v1/blocks").arr("blocked") }.getOrDefault(emptyList()) }
+        launch {
+            val nextProfile = meDeferred.await()
+            if (nextProfile != null) {
+                profile = nextProfile
+                name = nextProfile.optString("displayName")
+                bio = nextProfile.optString("bio")
+                handle = nextProfile.optString("handle")
+                context.getSharedPreferences("commons", android.content.Context.MODE_PRIVATE).edit()
+                    .putBoolean("notif_push", nextProfile.optBoolean("notifPush", true))
+                    .putBoolean("notif_preview", nextProfile.optBoolean("notifPreview", true))
+                    .apply()
+            }
         }
-        profile?.let {
-            name = it.optString("displayName")
-            bio = it.optString("bio")
-            handle = it.optString("handle")
-            context.getSharedPreferences("commons", android.content.Context.MODE_PRIVATE).edit()
-                .putBoolean("notif_push", it.optBoolean("notifPush", true))
-                .putBoolean("notif_preview", it.optBoolean("notifPreview", true))
-                .apply()
+        launch {
+            sessions = sessionsDeferred.await()
+            loadingSessions = false
         }
+        blocked = blockedDeferred.await()
+        loadingBlocked = false
     }
     val locale = context.commonsApp.api.locale.ifBlank { java.util.Locale.getDefault().toLanguageTag() }
     Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
@@ -1529,7 +1606,8 @@ private fun Settings(nav: NavHostController) {
             }
             SectionLabel(context.tr("settings.sessions"))
             SurfaceCard {
-                if (sessions.isEmpty()) Text(context.tr("notifications.empty"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
+                if (loadingSessions) Text(context.tr("common.loading"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
+                else if (sessions.isEmpty()) Text(context.tr("settings.sessionsEmpty"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
                 sessions.forEachIndexed { i, session ->
                     if (i > 0) Hairline()
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1545,7 +1623,8 @@ private fun Settings(nav: NavHostController) {
             }
             SectionLabel(context.tr("settings.blocked"))
             SurfaceCard {
-                if (blocked.isEmpty()) Text(context.tr("notifications.empty"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
+                if (loadingBlocked) Text(context.tr("common.loading"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
+                else if (blocked.isEmpty()) Text(context.tr("settings.blockedEmpty"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
                 blocked.forEachIndexed { i, person ->
                     if (i > 0) Hairline()
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1561,18 +1640,33 @@ private fun Settings(nav: NavHostController) {
             }
             SurfaceCard {
                 Pill(context.tr("settings.export"), {
+                    if (exporting) return@Pill
                     scope.launch {
-                        val data = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/me/export") }.getOrNull() } ?: return@launch
-                        val file = File(context.cacheDir, "commons-export.json")
-                        file.writeText(data.toString())
-                        exported = file.name
+                        exporting = true
+                        exported = ""
+                        try {
+                            val data = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/me/export") }.getOrNull() } ?: return@launch
+                            val savedFile = withContext(Dispatchers.IO) { saveExport(context, data.toString()) }
+                            if (savedFile) exported = context.tr("settings.exported", "commons-export.json")
+                        } finally {
+                            exporting = false
+                        }
                     }
                 })
+                if (exporting) {
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(Modifier.size(16.dp), color = commonsInk(), strokeWidth = 2.dp)
+                        Text(context.tr("settings.exporting"), fontFamily = commonsSans(), color = LocalPalette.current.mute)
+                    }
+                }
                 if (exported.isNotEmpty()) Text(exported, fontFamily = commonsSans(), modifier = Modifier.padding(top = 8.dp))
                 Hairline()
                 ToggleRow(context.tr("settings.secure"), secure) {
                     secure = it
                     context.commonsApp.api.flagSecure = it
+                    val window = (context as? android.app.Activity)?.window
+                    if (it) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    else window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
                 Hairline()
                 Text(context.tr("settings.deleteWarn"), color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
@@ -1658,7 +1752,7 @@ private fun Admin(nav: NavHostController) {
                 }
             }
             if (rows.isEmpty()) {
-                item(key = "admin-empty") { EmptyCard(context.tr("admin.requests"), context.tr("notifications.empty")) }
+                item(key = "admin-empty") { EmptyCard(context.tr("admin.requests"), context.tr("admin.requestsEmpty")) }
             }
             itemsIndexed(rows, key = { i, row -> row.optString("id").ifBlank { "admin-$i" } }) { _, row ->
                 SurfaceCard {
