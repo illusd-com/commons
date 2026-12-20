@@ -183,11 +183,15 @@
   <string name="settings_notifications">Notifications</string>
   <string name="settings_quiet">Quiet hours</string>
   <string name="settings_blocked">Blocked people</string>
+  <string name="settings_blockedEmpty">No blocked people.</string>
   <string name="settings_export">Download my data</string>
+  <string name="settings_exporting">Exporting</string>
+  <string name="settings_exported">Saved commons-export.json</string>
   <string name="settings_deleteAccount">Delete account</string>
   <string name="settings_deleteWarn">This removes your Commons profile and your Splinklez Commons profile. Messages you sent stay as recalled placeholders after the audit window.</string>
   <string name="settings_deleteConfirm">Delete my account</string>
   <string name="settings_sessions">Sessions</string>
+  <string name="settings_sessionsEmpty">No sessions right now.</string>
   <string name="settings_revoke">Sign out</string>
   <string name="settings_about">About</string>
   <string name="settings_terms">Terms</string>
@@ -202,6 +206,7 @@
   <string name="admin_realm">Realm</string>
   <string name="admin_reports">Reports</string>
   <string name="admin_requests">Requests</string>
+  <string name="admin_requestsEmpty">No pending requests.</string>
   <string name="admin_audit">Audit</string>
   <string name="admin_suspend">Suspend</string>
   <string name="admin_restore">Restore</string>

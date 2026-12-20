@@ -157,8 +157,10 @@ fun CommonsTheme(content: @Composable () -> Unit) {
         )
     }
     val type = Typography(
-        bodyLarge = TextStyle(fontFamily = sans, fontFeatureSettings = "ss01, cv11", fontSize = 16.sp, color = palette.ink),
-        titleLarge = TextStyle(fontFamily = sans, fontFeatureSettings = "ss01, cv11", fontWeight = FontWeight.SemiBold, fontSize = 28.sp, letterSpacing = (-0.5).sp, color = palette.ink),
+        bodyLarge = TextStyle(fontFamily = sans, fontFeatureSettings = "ss01, cv11", fontSize = 16.sp, lineHeight = 22.sp, color = palette.ink),
+        bodyMedium = TextStyle(fontFamily = sans, fontFeatureSettings = "ss01, cv11", fontSize = 14.sp, lineHeight = 20.sp, color = palette.ink),
+        bodySmall = TextStyle(fontFamily = sans, fontFeatureSettings = "ss01, cv11", fontSize = 13.sp, lineHeight = 19.sp, color = palette.mute),
+        titleLarge = TextStyle(fontFamily = sans, fontFeatureSettings = "ss01, cv11", fontWeight = FontWeight.SemiBold, fontSize = 34.sp, letterSpacing = (-0.8).sp, color = palette.ink),
     )
     MaterialTheme(colorScheme = scheme, typography = type) {
         CompositionLocalProvider(
