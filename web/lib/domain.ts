@@ -909,11 +909,11 @@ export async function listChats(bag: Bag) {
           bag.db,
           `SELECT m.room_id, COUNT(*) AS n
            FROM messages m
-           JOIN (VALUES ${rooms.map(() => '(?, ?)').join(',')}) AS reads(room_id, last_read)
-             ON reads.room_id = m.room_id
-           WHERE m.realm = ? AND m.seq > reads.last_read AND m.state = 'ok' AND (m.sender_id IS NULL OR m.sender_id != ?)
+           LEFT JOIN room_members rm ON rm.realm = m.realm AND rm.room_id = m.room_id AND rm.identity_id = ?
+           WHERE m.realm = ? AND m.room_id IN (${marks}) AND m.seq > COALESCE(rm.last_read_seq, 0)
+             AND m.state = 'ok' AND (m.sender_id IS NULL OR m.sender_id != ?)
            GROUP BY m.room_id`,
-          [...rooms.flatMap((room) => [s(room.id), n(room.last_read_seq)]), realm, id],
+          [id, realm, ...roomIds, id],
         ),
         q<{ friend_id: string; nickname: string }>(bag.db, `SELECT friend_id, nickname FROM friend_nicknames WHERE realm = ? AND owner_id = ?`, [realm, id]),
         officialCardsForRooms(
@@ -1140,7 +1140,7 @@ export async function listMessages(bag: Bag, roomId: string, opts: { before?: nu
     bag.actor.identityId,
   ]);
   const limit = Math.min(opts.limit ?? 50, 100);
-  const rows = await q<Row>(bag.db, `SELECT m.* FROM messages m WHERE ${where} ORDER BY m.seq DESC LIMIT ${limit}`, args);
+  const rows = await q<Row>(bag.db, `SELECT m.* FROM messages m WHERE ${where} ORDER BY m.seq DESC LIMIT ?`, [...args, limit]);
   const visible = [];
   const blockedIds = new Set(blocks.map((b) => s(b.blocked_id)));
   for (const row of rows.reverse()) {
