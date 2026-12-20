@@ -1,18 +1,15 @@
 package cc.huhm.commons
 
 import android.Manifest
-import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaRecorder
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -461,9 +458,9 @@ private fun haptic(view: View) {
 @Composable
 private fun ChatsPane(chats: List<JSONObject>, loading: Boolean, onClick: (JSONObject) -> Unit) {
     val context = LocalContext.current
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         item {
-            Text(context.tr("tabs.chats"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp, modifier = Modifier.padding(top = 12.dp, bottom = 12.dp))
+            Text(context.tr("tabs.chats"), fontSize = 34.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.8).sp, modifier = Modifier.padding(top = 12.dp, bottom = 16.dp))
         }
         if (chats.isEmpty()) {
             item {
@@ -518,9 +515,9 @@ private fun FriendsPane(
     val incoming = requests.filter { it.optBoolean("incoming") }
     val outgoing = requests.filter { !it.optBoolean("incoming") }
     val visible = friends.filter { !it.optBoolean("hidden") }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "friends-title") {
-            Text(context.tr("tabs.friends"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
+            Text(context.tr("tabs.friends"), fontSize = 34.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.8).sp)
         }
         item(key = "friends-add") {
             SurfaceCard {
@@ -615,10 +612,10 @@ private fun FriendsPane(
 @Composable
 private fun CommunitiesPane(communities: List<JSONObject>, onCreate: () -> Unit, onOpen: (JSONObject) -> Unit) {
     val context = LocalContext.current
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "communities-header") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(context.tr("tabs.communities"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
+                Text(context.tr("tabs.communities"), fontSize = 34.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.8).sp)
                 Pill(context.tr("communities.create"), onCreate, filled = true)
             }
         }
@@ -648,14 +645,14 @@ private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: Lis
     val context = LocalContext.current
     val searching = query.isNotBlank()
     val noResults = searching && !discovering && discover.isEmpty() && people.isEmpty()
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         Text(
             context.tr("tabs.discover"),
-            fontSize = 32.sp,
+            fontSize = 34.sp,
             fontFamily = commonsSans(),
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.6).sp,
-            modifier = Modifier.padding(top = 12.dp, bottom = 12.dp),
+            letterSpacing = (-0.8).sp,
+            modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
         )
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(commonsSurface()).padding(horizontal = 12.dp, vertical = 4.dp),
@@ -671,7 +668,7 @@ private fun DiscoverPane(query: String, onQuery: (String) -> Unit, discover: Lis
             }
             if (query.isNotEmpty()) Glyph(R.drawable.ic_close, context.tr("common.close")) { onQuery("") }
         }
-        LazyColumn(Modifier.weight(1f).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.weight(1f).padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (noResults) {
             item(key = "discover-search-empty") { EmptyCard("", context.tr("discover.empty")) }
         } else {
@@ -723,8 +720,8 @@ private fun MePane(me: JSONObject?, nav: NavHostController) {
     val context = LocalContext.current
     val profile = me?.optJSONObject("profile")
     val name = profile?.optString("displayName").orEmpty().ifBlank { context.tr("tabs.me") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(context.tr("tabs.me"), fontSize = 32.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Text(context.tr("tabs.me"), fontSize = 34.sp, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, letterSpacing = (-0.8).sp)
         SurfaceCard {
             Row(
                 Modifier.padding(vertical = 4.dp),
@@ -739,11 +736,11 @@ private fun MePane(me: JSONObject?, nav: NavHostController) {
                     }
                     val handle = profile?.optString("handle").orEmpty()
                     if (handle.isNotBlank()) {
-                        Text("@" + handle, color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 14.sp)
+                        Text("@" + handle, color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 14.sp, lineHeight = 20.sp)
                     }
                     val bio = profile?.optString("bio").orEmpty()
                     if (bio.isNotBlank()) {
-                        Text(bio, fontFamily = commonsSans(), fontSize = 14.sp, color = commonsInk().copy(alpha = 0.78f), lineHeight = 20.sp)
+                        Text(bio, fontFamily = commonsSans(), fontSize = 15.sp, color = commonsInk().copy(alpha = 0.78f), lineHeight = 22.sp)
                     }
                 }
             }
@@ -784,24 +781,27 @@ internal fun Glyph(icon: Int, label: String, tint: Color = commonsInk(), bg: Col
 
 @Composable
 internal fun SurfaceCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val palette = LocalPalette.current
+    val shape = RoundedCornerShape(22.dp)
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(shape)
             .background(commonsSurface())
-            .padding(14.dp),
+            .border(1.dp, palette.ink.copy(alpha = if (palette.dark) 0.08f else 0.06f), shape)
+            .padding(18.dp),
     ) { content() }
 }
 
 @Composable
 internal fun EmptyCard(title: String, body: String) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(commonsSurface()).padding(22.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(commonsSurface()).border(1.dp, LocalPalette.current.ink.copy(alpha = if (LocalPalette.current.dark) 0.08f else 0.06f), RoundedCornerShape(22.dp)).padding(22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (title.isNotBlank()) Text(title, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-        Text(body, fontFamily = commonsSans(), color = LocalPalette.current.mute, fontSize = 14.sp)
+        if (title.isNotBlank()) Text(title, fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 18.sp, letterSpacing = (-0.3).sp)
+        Text(body, fontFamily = commonsSans(), color = LocalPalette.current.mute, fontSize = 14.sp, lineHeight = 20.sp)
     }
 }
 
@@ -809,7 +809,7 @@ internal fun EmptyCard(title: String, body: String) {
 internal fun Field(value: String, onValue: (String) -> Unit, placeholder: String) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(commonsSurface()).border(1.dp, LocalPalette.current.ink.copy(alpha = 0.06f), RoundedCornerShape(18.dp)).padding(12.dp)) {
         if (value.isEmpty()) Text(placeholder, color = LocalPalette.current.mute, fontFamily = commonsSans())
-        BasicTextField(value, onValue, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth())
+        BasicTextField(value, onValue, textStyle = TextStyle(fontFamily = commonsSans(), fontSize = 16.sp, lineHeight = 22.sp, color = commonsInk()), modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -841,12 +841,12 @@ internal fun Pill(label: String, onClick: () -> Unit, filled: Boolean = false) {
 
 @Composable
 internal fun SectionLabel(title: String) {
-    Text(title, fontWeight = FontWeight.SemiBold, fontFamily = commonsSans(), fontSize = 15.sp, color = LocalPalette.current.mute, modifier = Modifier.padding(top = 4.dp))
+    Text(title, fontWeight = FontWeight.SemiBold, fontFamily = commonsSans(), fontSize = 15.sp, lineHeight = 22.sp, color = LocalPalette.current.mute, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
 }
 
 @Composable
 internal fun Hairline() {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.ink.copy(alpha = 0.08f)))
+    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(LocalPalette.current.ink.copy(alpha = 0.06f)))
 }
 
 @Composable
@@ -886,9 +886,9 @@ private fun OfficialMark(obj: JSONObject?) {
 @Composable
 private fun MenuRow(icon: Int, label: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Icon(painterResource(icon), contentDescription = label, tint = commonsInk(), modifier = Modifier.size(20.dp))
         Text(label, modifier = Modifier.weight(1f), fontFamily = commonsSans(), fontWeight = FontWeight.Medium)
@@ -914,10 +914,11 @@ internal fun TopBar(title: String, onBack: () -> Unit, trailing: (@Composable ()
 private fun ToggleRow(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     val palette = LocalPalette.current
     Row(
-        Modifier.fillMaxWidth().clickable { onChecked(!checked) }.padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().clickable { onChecked(!checked) }.padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(label, modifier = Modifier.weight(1f), fontFamily = commonsSans())
+        Text(label, modifier = Modifier.weight(1f), fontFamily = commonsSans(), fontSize = 16.sp, lineHeight = 22.sp)
         Switch(
             checked = checked,
             onCheckedChange = onChecked,
@@ -1344,41 +1345,6 @@ private fun uploadBytes(context: android.content.Context, kind: String, mime: St
     return created.getString("mediaId")
 }
 
-private fun saveExport(context: android.content.Context, json: String): Boolean {
-    val name = "commons-export.json"
-    val bytes = json.toByteArray()
-    val publicSaved = if (Build.VERSION.SDK_INT >= 29) {
-        runCatching {
-            val resolver = context.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("insert")
-            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("write")
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            true
-        }.getOrDefault(false)
-    } else {
-        runCatching {
-            @Suppress("DEPRECATION")
-            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            if (!dir.exists()) dir.mkdirs()
-            File(dir, name).writeBytes(bytes)
-            true
-        }.getOrDefault(false)
-    }
-    if (publicSaved) return true
-    return runCatching {
-        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.cacheDir
-        File(dir, name).writeBytes(bytes)
-        true
-    }.getOrDefault(false)
-}
-
 private fun sendBytes(context: android.content.Context, roomId: String, kind: String, mime: String, bytes: ByteArray) {
     val mediaId = uploadBytes(context, kind, mime, bytes)
     context.commonsApp.api.post(
@@ -1395,7 +1361,7 @@ private fun NewCommunity(nav: NavHostController) {
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
         TopBar(context.tr("communities.create"), { nav.popBackStack() })
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SurfaceCard {
                 Field(name, { name = it }, context.tr("communities.name"))
                 Spacer(Modifier.height(10.dp))
@@ -1431,6 +1397,31 @@ private fun Settings(nav: NavHostController) {
     var secure by remember { mutableStateOf(context.commonsApp.api.flagSecure) }
     var exported by remember { mutableStateOf("") }
     var exporting by remember { mutableStateOf(false) }
+    var pendingExport by remember { mutableStateOf<String?>(null) }
+    val saveExportDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val payload = pendingExport
+        pendingExport = null
+        if (uri == null || payload == null) {
+            exporting = false
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(payload.toByteArray())
+                        stream.flush()
+                    } != null
+                }.getOrDefault(false)
+            }
+            exporting = false
+            if (ok) {
+                val message = context.tr("settings.exported")
+                exported = message
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     var name by remember { mutableStateOf(seeded?.optString("displayName").orEmpty()) }
     var bio by remember { mutableStateOf(seeded?.optString("bio").orEmpty()) }
     var handle by remember { mutableStateOf(seeded?.optString("handle").orEmpty()) }
@@ -1504,8 +1495,8 @@ private fun Settings(nav: NavHostController) {
     Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
         TopBar(context.tr("me.settings"), { nav.popBackStack() })
         Column(
-            Modifier.fillMaxSize().clipToBounds().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxSize().clipToBounds().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             SectionLabel(context.tr("me.profile"))
             SurfaceCard {
@@ -1644,13 +1635,13 @@ private fun Settings(nav: NavHostController) {
                     scope.launch {
                         exporting = true
                         exported = ""
-                        try {
-                            val data = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/me/export") }.getOrNull() } ?: return@launch
-                            val savedFile = withContext(Dispatchers.IO) { saveExport(context, data.toString()) }
-                            if (savedFile) exported = context.tr("settings.exported", "commons-export.json")
-                        } finally {
+                        val data = withContext(Dispatchers.IO) { runCatching { context.commonsApp.api.get("/api/v1/me/export") }.getOrNull() }
+                        if (data == null) {
                             exporting = false
+                            return@launch
                         }
+                        pendingExport = data.toString()
+                        saveExportDoc.launch("commons-export.json")
                     }
                 })
                 if (exporting) {
@@ -1669,7 +1660,7 @@ private fun Settings(nav: NavHostController) {
                     else window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
                 Hairline()
-                Text(context.tr("settings.deleteWarn"), color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+                Text(context.tr("settings.deleteWarn"), color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(vertical = 8.dp))
                 Pill(context.tr("settings.deleteAccount"), { confirmDelete = true })
             }
             SurfaceCard {
@@ -1719,7 +1710,7 @@ private fun Notes(nav: NavHostController) {
                 }
             })
         }
-        LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (items.isEmpty()) {
                 item(key = "notes-empty") { EmptyCard(context.tr("notifications.title"), context.tr("notifications.empty")) }
             }
@@ -1744,7 +1735,7 @@ private fun Admin(nav: NavHostController) {
     }
     Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
         TopBar(context.tr("admin.title"), { nav.popBackStack() })
-        LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item(key = "admin-realms") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill(context.tr("splash.word"), { realm = "commons" }, filled = realm == "commons")
@@ -1785,8 +1776,8 @@ private fun Legal(nav: NavHostController, doc: String) {
     }
     Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
         TopBar(context.tr(title), { nav.popBackStack() })
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-            SurfaceCard { Text(context.tr(body), fontFamily = commonsSans()) }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+            SurfaceCard { Text(context.tr(body), fontFamily = commonsSans(), fontSize = 16.sp, lineHeight = 22.sp) }
         }
     }
 }
@@ -1797,7 +1788,7 @@ private fun Add(nav: NavHostController, token: String) {
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
         TopBar(context.tr("friends.add"), { nav.popBackStack() })
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SurfaceCard {
                 Text(context.tr("friends.add"), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(12.dp))

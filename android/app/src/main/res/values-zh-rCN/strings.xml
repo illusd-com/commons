@@ -186,7 +186,7 @@
   <string name="settings_blockedEmpty">没有拉黑的用户。</string>
   <string name="settings_export">下载我的数据</string>
   <string name="settings_exporting">正在导出</string>
-  <string name="settings_exported">已导出 %1$s</string>
+  <string name="settings_exported">已保存 commons-export.json</string>
   <string name="settings_deleteAccount">删除帐号</string>
   <string name="settings_deleteWarn">这会删除你在 Commons 和 Splinklez Commons 的资料。审计期限过后，你发出的消息会变成已收回的占位。</string>
   <string name="settings_deleteConfirm">删除我的帐号</string>

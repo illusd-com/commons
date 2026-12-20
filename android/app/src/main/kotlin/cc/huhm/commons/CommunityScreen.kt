@@ -103,26 +103,26 @@ fun Community(nav: NavHostController, id: String) {
     Column(Modifier.fillMaxSize().background(commonsPaper()).statusBarsPadding().navigationBarsPadding()) {
         TopBar(community?.optString("name").orEmpty().ifBlank { context.tr("tabs.communities") }, { nav.popBackStack() })
         LazyColumn(
-            Modifier.fillMaxSize().clipToBounds().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxSize().clipToBounds().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(key = "community-hero") {
                 SurfaceCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         AvatarFace(community?.optString("name").orEmpty(), community?.optString("avatarMediaId"), 64.dp)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(community?.optString("name").orEmpty(), fontFamily = commonsSans(), fontWeight = FontWeight.SemiBold, fontSize = 22.sp, letterSpacing = (-0.4).sp)
                             val meta = listOfNotNull(
                                 community?.optString("category")?.takeIf { it.isNotBlank() },
                                 members.size.takeIf { it > 0 }?.let { context.tr("chat.memberCount", it) },
                             ).joinToString(" · ")
-                            if (meta.isNotBlank()) Text(meta, color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 13.sp)
+                            if (meta.isNotBlank()) Text(meta, color = LocalPalette.current.mute, fontFamily = commonsSans(), fontSize = 13.sp, lineHeight = 19.sp)
                         }
                     }
                     val description = community?.optString("description").orEmpty()
                     if (description.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(description, fontFamily = commonsSans(), color = LocalPalette.current.mute)
+                        Spacer(Modifier.height(12.dp))
+                        Text(description, fontFamily = commonsSans(), color = LocalPalette.current.mute, fontSize = 15.sp, lineHeight = 22.sp)
                     }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

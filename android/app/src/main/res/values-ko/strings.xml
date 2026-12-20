@@ -186,7 +186,7 @@
   <string name="settings_blockedEmpty">차단한 사용자가 없습니다.</string>
   <string name="settings_export">내 데이터 받기</string>
   <string name="settings_exporting">내보내는 중</string>
-  <string name="settings_exported">%1$s을(를) 내보냈습니다</string>
+  <string name="settings_exported">commons-export.json을 저장했습니다</string>
   <string name="settings_deleteAccount">계정 삭제</string>
   <string name="settings_deleteWarn">Commons와 Splinklez Commons 프로필을 삭제합니다. 감사 기간이 지나면 보낸 메시지는 취소된 자리표시가 됩니다.</string>
   <string name="settings_deleteConfirm">내 계정을 삭제</string>
