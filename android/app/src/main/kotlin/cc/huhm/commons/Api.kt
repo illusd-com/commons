@@ -23,17 +23,54 @@ class Api(context: Context) {
     private val json = "application/json".toMediaType()
     val base = BuildConfig.API_BASE_URL.trimEnd('/')
 
+    @Volatile private var tokenCache: String? = null
+    @Volatile private var tokenLoaded = false
+    @Volatile private var refreshCache: String? = null
+    @Volatile private var refreshLoaded = false
+    @Volatile private var expiresCache = 0L
+    @Volatile private var expiresLoaded = false
+
     var token: String?
-        get() = prefs.getString("token", null)
-        set(value) { prefs.edit().putString("token", value).apply() }
+        get() {
+            if (!tokenLoaded) {
+                tokenCache = prefs.getString("token", null)
+                tokenLoaded = true
+            }
+            return tokenCache
+        }
+        set(value) {
+            tokenCache = value
+            tokenLoaded = true
+            prefs.edit().putString("token", value).apply()
+        }
 
     var refreshToken: String?
-        get() = prefs.getString("refresh", null)
-        set(value) { prefs.edit().putString("refresh", value).apply() }
+        get() {
+            if (!refreshLoaded) {
+                refreshCache = prefs.getString("refresh", null)
+                refreshLoaded = true
+            }
+            return refreshCache
+        }
+        set(value) {
+            refreshCache = value
+            refreshLoaded = true
+            prefs.edit().putString("refresh", value).apply()
+        }
 
     var accessExpiresAt: Long
-        get() = prefs.getLong("access_expires", 0L)
-        set(value) { prefs.edit().putLong("access_expires", value).apply() }
+        get() {
+            if (!expiresLoaded) {
+                expiresCache = prefs.getLong("access_expires", 0L)
+                expiresLoaded = true
+            }
+            return expiresCache
+        }
+        set(value) {
+            expiresCache = value
+            expiresLoaded = true
+            prefs.edit().putLong("access_expires", value).apply()
+        }
 
     var locale: String
         get() = plain.getString("locale", "") ?: ""
