@@ -1,5 +1,4 @@
 import type { Client } from '@libsql/client';
-import { one, run } from './db';
 import { HttpError, type Realm } from './types';
 
 const URL_RE = /(?:https?:\/\/|www\.)\S+/i;
@@ -52,26 +51,14 @@ export async function rateLimit(
   now: number,
 ): Promise<void> {
   const windowStart = Math.floor(now / windowMs) * windowMs;
-  const row = await one<{ count: number }>(
-    db,
-    `SELECT count FROM rate_buckets WHERE realm = ? AND key = ? AND window_start = ?`,
-    [realm, key, windowStart],
-  );
-  const count = Number(row?.count ?? 0);
-  if (count >= limit) throw new HttpError(429, 'rate');
-  if (row) {
-    await run(
-      db,
-      `UPDATE rate_buckets SET count = count + 1 WHERE realm = ? AND key = ? AND window_start = ?`,
-      [realm, key, windowStart],
-    );
-  } else {
-    await run(
-      db,
-      `INSERT INTO rate_buckets (realm, key, window_start, count) VALUES (?, ?, ?, 1)`,
-      [realm, key, windowStart],
-    );
-  }
+  const rs = await db.execute({
+    sql: `INSERT INTO rate_buckets (realm, key, window_start, count) VALUES (?, ?, ?, 1)
+          ON CONFLICT(realm, key, window_start) DO UPDATE SET count = count + 1
+          RETURNING count`,
+    args: [realm, key, windowStart],
+  });
+  const count = Number(rs.rows[0]?.count ?? 0);
+  if (count > limit) throw new HttpError(429, 'rate');
 }
 
 export function messageLimits(ageGroup: string | null, createdAt: number, now: number): { perMin: number; perHour: number } {

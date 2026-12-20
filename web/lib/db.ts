@@ -33,7 +33,12 @@ async function execBatch(db: Client, statements: { sql: string; args?: InArgs }[
 
 async function tableColumns(db: Client, table: string): Promise<Set<string>> {
   const rs = await db.execute(`PRAGMA table_info(${table})`);
-  return new Set(rs.rows.map((row) => String(row.name)));
+  return new Set(
+    rs.rows.map((row) => {
+      const named = row.name ?? row[1];
+      return String(named ?? '');
+    }),
+  );
 }
 
 export async function ensureSchema(db: Client): Promise<void> {
@@ -88,6 +93,14 @@ async function migrateSchema(db: Client): Promise<void> {
     if (!cols.has(column)) pendingAlters.push({ sql });
   }
   await execBatch(db, pendingAlters);
+  const profileCols = await tableColumns(db, 'profiles');
+  if (!profileCols.has('official')) {
+    await db.execute('ALTER TABLE profiles ADD COLUMN official INTEGER NOT NULL DEFAULT 0');
+  }
+  const verified = await tableColumns(db, 'profiles');
+  if (!verified.has('official')) {
+    throw new Error('profiles.official is missing after schema migration');
+  }
   await execBatch(
     db,
     POST_ALTER_INDEXES.map((sql) => ({ sql })),
@@ -121,8 +134,12 @@ function arg(value: unknown): string | number | bigint | Uint8Array | null {
   return null;
 }
 
+export async function exec(db: Client, sql: string, args: unknown[] = []) {
+  return db.execute({ sql, args: args.map(arg) });
+}
+
 export async function run(db: Client, sql: string, args: unknown[] = []): Promise<void> {
-  await db.execute({ sql, args: args.map(arg) });
+  await exec(db, sql, args);
 }
 
 const COUNTIES: [string, string][] = [

@@ -2,7 +2,24 @@ import { z } from 'zod';
 import { HttpError } from './types';
 
 const str = (max: number) => z.string().max(max);
-const id = str(80);
+const SENTINEL_ID = /^(none|null|undefined)$/i;
+export function isInvalidId(value: unknown): boolean {
+  if (typeof value !== 'string') return true;
+  const trimmed = value.trim();
+  return !trimmed || SENTINEL_ID.test(trimmed);
+}
+const id = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .refine((value) => !SENTINEL_ID.test(value), { message: 'invalid' });
+const requiredToken = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine((value) => !SENTINEL_ID.test(value), { message: 'invalid' });
 
 const messageBody = z
   .object({
@@ -51,7 +68,7 @@ const mePatch = z
 function schemaFor(method: string, parts: string[]): z.ZodType | null {
   const [a, b, c, d] = parts;
   if (a === 'auth' && b === 'google' && method === 'POST') return z.object({ idToken: str(8000), nonce: str(128).min(8).optional() });
-  if (a === 'auth' && b === 'refresh' && method === 'POST') return z.object({ refreshToken: str(200) });
+  if (a === 'auth' && b === 'refresh' && method === 'POST') return z.object({ refreshToken: requiredToken });
   if (a === 'auth' && (b === 'logout' || b === 'logout-all' || b === 'step-up') && method === 'POST') return z.object({});
   if (a === 'me' && method === 'PATCH' && !b) return mePatch;
   if (a === 'me' && b === 'onboarding' && method === 'POST') return z.object({ rules: z.literal(true), ageGroup: z.enum(['adult', 'minor']) });

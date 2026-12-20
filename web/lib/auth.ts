@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, importSPKI, jwtVerify, type JWTPayload } from 'jose';
 import type { Client } from '@libsql/client';
-import { one, run } from './db';
+import { exec, one, run } from './db';
 import { HttpError, type Env, type Realm } from './types';
 
 const googleJwks = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
@@ -233,7 +233,16 @@ export async function rotateRefresh(db: Client, refreshToken: string, now: numbe
   const csrf = randomToken(18);
   const platform = row.platform || 'android';
   const accessExpiresAt = now + accessTtl(platform);
-  await run(db, `INSERT INTO refresh_seen (token_hash, family_id, expires_at) VALUES (?, ?, ?)`, [hash, row.family_id || row.id, row.expires_at]);
+  const familyId = row.family_id || row.id;
+  const inserted = await exec(
+    db,
+    `INSERT INTO refresh_seen (token_hash, family_id, expires_at) VALUES (?, ?, ?) ON CONFLICT(token_hash) DO NOTHING`,
+    [hash, familyId, row.expires_at],
+  );
+  if (inserted.rowsAffected === 0) {
+    await run(db, `UPDATE sessions SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL`, [now, familyId]);
+    throw new HttpError(401, 'replay');
+  }
   await run(
     db,
     `UPDATE sessions SET token_hash = ?, refresh_hash = ?, access_expires_at = ? WHERE id = ?`,

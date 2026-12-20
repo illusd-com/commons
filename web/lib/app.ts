@@ -109,7 +109,7 @@ import { localeFromHeader, normalizeLocale, t } from './i18n';
 import { adminVerifications, reviewVerification, routeOfficial, routeVerify } from './official';
 import { rateLimit } from './safety';
 import { HttpError, type Actor, type AppDeps, type Env, type Realm } from './types';
-import { parseBody } from './validate';
+import { isInvalidId, parseBody } from './validate';
 
 const NO_STORE = { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8' };
 
@@ -243,6 +243,17 @@ export function createApp(deps: AppDeps) {
         const prefix = internal ? '/api/internal/v1/' : '/api/v1/';
         if (!url.pathname.startsWith(prefix)) return fail(localeGuess, 404, 'notFound');
         const parts = url.pathname.slice(prefix.length).split('/').filter(Boolean);
+        if (
+          parts.some((part) => {
+            try {
+              return isInvalidId(decodeURIComponent(part));
+            } catch {
+              return true;
+            }
+          })
+        ) {
+          return fail(localeGuess, 400, 'invalid');
+        }
         if (parts[0] === 'health') return json({ ok: true, service: 'commons' });
 
         if (parts[0] === 'auth' && parts[1] === 'google' && req.method === 'GET' && !internal) {
@@ -252,14 +263,15 @@ export function createApp(deps: AppDeps) {
           return await finishGoogle(req, deps, fetchImpl, now);
         }
         if (parts[0] === 'auth' && parts[1] === 'google' && req.method === 'POST' && !internal) {
-          await rateLimit(deps.db, 'commons', `auth:${clientIp(req)}`, 30, 3600000, now);
           const body = parseBody('POST', parts, await readJson(req));
+          await rateLimit(deps.db, 'commons', `auth:${clientIp(req)}`, 30, 3600000, now);
           return json(await androidGoogle(deps, fetchImpl, body, now, req), 200);
         }
         if (parts[0] === 'auth' && parts[1] === 'refresh' && req.method === 'POST' && !internal) {
-          await rateLimit(deps.db, 'commons', `auth:${clientIp(req)}`, 30, 3600000, now);
           const body = parseBody('POST', parts, await readJson(req));
-          const issued = await rotateRefresh(deps.db, String(body.refreshToken ?? ''), now);
+          if (isInvalidId(body.refreshToken)) throw new HttpError(400, 'invalid');
+          await rateLimit(deps.db, 'commons', `auth:${clientIp(req)}`, 30, 3600000, now);
+          const issued = await rotateRefresh(deps.db, String(body.refreshToken), now);
           const payload = {
             token: issued.accessToken,
             accessToken: issued.accessToken,
@@ -499,7 +511,11 @@ async function dispatch(bag: Bag, method: string, parts: string[], url: URL, bod
   if (a === 'me' && method === 'DELETE' && !b) return deleteMe(bag, body);
   if (a === 'me' && b === 'sessions' && method === 'GET') return listSessions(bag);
   if (a === 'me' && b === 'sessions' && c && method === 'DELETE') return revokeSession(bag, c);
-  if (a === 'lookup' && method === 'GET') return lookupHandle(bag, url.searchParams.get('handle') || '');
+  if (a === 'lookup' && method === 'GET') {
+    const handle = url.searchParams.get('handle') || '';
+    if (isInvalidId(handle)) throw new HttpError(400, 'invalid');
+    return lookupHandle(bag, handle);
+  }
   if (a === 'profiles' && b && method === 'GET') return viewProfile(bag, decodeURIComponent(b));
   if (a === 'invite' && b && method === 'GET') return resolveInvite(bag, b);
   if (a === 'friends' && method === 'GET' && !b) return listFriends(bag);
